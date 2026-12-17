@@ -1,0 +1,59 @@
+{
+  "bakery": {
+    "id": "bakery",
+    "name": "Bakery",
+    "layer": "top",
+    "cost": {"legal_money": 150},
+    "upkeep": {"legal_money": 10},
+    "alibi_gain": 5,
+    "suspicion_reduction": 2.0,
+    "description": "Legal storefront providing income and alibi."
+  },
+  "jazz_club": {
+    "id": "jazz_club",
+    "name": "Jazz Club",
+    "layer": "top",
+    "cost": {"legal_money": 500},
+    "upkeep": {"legal_money": 40},
+    "alibi_gain": 15,
+    "suspicion_reduction": 8.0,
+    "description": "High-end venue that significantly lowers suspicion and generates legal money."
+  },
+  "vent_shaft": {
+    "id": "vent_shaft",
+    "name": "Ventilation Shaft",
+    "layer": "top",
+    "cost": {"legal_money": 100},
+    "upkeep": {"legal_money": 5},
+    "steam_exhaust": 10.0,
+    "description": "Exhausts underground steam to the surface."
+  },
+  "still": {
+    "id": "still",
+    "name": "Moonshine Still",
+    "layer": "bottom",
+    "cost": {"dirty_money": 200},
+    "upkeep": {"dirty_money": 15},
+    "steam_generation": 15.0,
+    "recipe_id": "moonshine_production",
+    "description": "Underground still producing dirty money at the cost of high steam pressure."
+  },
+  "stash": {
+    "id": "stash",
+    "name": "Smuggler's Stash",
+    "layer": "bottom",
+    "cost": {"dirty_money": 100},
+    "upkeep": {"dirty_money": 5},
+    "capacity": 50,
+    "description": "Storage buffer for contraband goods and hiding evidence."
+  },
+  "valve": {
+    "id": "valve",
+    "name": "Pipe Valve",
+    "layer": "bottom",
+    "cost": {"dirty_money": 150},
+    "upkeep": {"dirty_money": 10},
+    "steam_transfer_capacity": 20.0,
+    "description": "Junction valve in the shared pipe network to redirect steam to rival player's district."
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "moonshine_production": {
+    "id": "moonshine_production",
+    "name": "Moonshine Production",
+    "building_id": "still",
+    "duration_ticks": 5,
+    "inputs": {},
+    "outputs": {
+      "dirty_money": 45
+    }
+  },
+  "bakery_production": {
+    "id": "bakery_production",
+    "name": "Bread Baking",
+    "building_id": "bakery",
+    "duration_ticks": 4,
+    "inputs": {},
+    "outputs": {
+      "legal_money": 30
+    }
+  }
+}

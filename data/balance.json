@@ -1,0 +1,11 @@
+{
+  "grid_width": 12,
+  "grid_height": 12,
+  "initial_legal_money": 1000,
+  "initial_dirty_money": 200,
+  "initial_suspicion": 0.0,
+  "max_suspicion": 100.0,
+  "max_steam_pressure": 100.0,
+  "inspector_interval_ticks": 60,
+  "currency_types": ["legal_money", "dirty_money"]
+}
