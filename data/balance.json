@@ -7,5 +7,15 @@
   "max_suspicion": 100.0,
   "max_steam_pressure": 100.0,
   "inspector_interval_ticks": 60,
-  "currency_types": ["legal_money", "dirty_money"]
+  "currency_types": ["legal_money", "dirty_money"],
+  "steam_damping_factor": 0.95,
+  "suspicion_gain_rate": 0.1,
+  "suspicion_reduction_rate": 0.1,
+  "bribe_cost_legal": 100,
+  "bribe_suspicion_reduction": 20.0,
+  "sabotage_cost_dirty": 50,
+  "sabotage_steam_transfer": 15.0,
+  "audit_suspicion_threshold": 80.0,
+  "audit_fine_legal": 300,
+  "audit_suspicion_reset": 20.0
 }
