@@ -11,8 +11,13 @@ config_version=5
 [application]
 
 config/name="FASAD"
+run/main_scene="res://scenes/game_main.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+NetService="*res://src/net/net_service.gd"
 
 [display]
 

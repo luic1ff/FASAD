@@ -1,73 +1,111 @@
 extends SceneTree
 
-const WorldState = preload("res://src/sim/world_state.gd")
+const WorldStateScript = preload("res://src/sim/world_state.gd")
 const Commands = preload("res://src/sim/commands.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Snapshot = preload("res://src/sim/snapshot.gd")
+const FogContract = preload("res://tests/fog_contract_test.gd")
 
-func _initialize() -> void:
-	print("Starting Sim Stress Test (5000 ticks)...")
-	var state: WorldState = WorldState.new()
+const TOTAL_TICKS: int = 5000
+const FOG_CHECK_EVERY: int = 50
+
+
+func _fail(msg: String) -> void:
+	printerr("FAIL: ", msg)
+	quit(1)
+
+
+func _new_match() -> WorldStateScript:
+	var state: WorldStateScript = WorldStateScript.new()
 	if not state.initialize():
-		printerr("FAIL: WorldState initialization failed.")
-		quit(1)
-		return
-		
+		return null
 	state.players[0].legal_money = 5000
 	state.players[0].dirty_money = 2000
 	state.players[1].legal_money = 5000
 	state.players[1].dirty_money = 2000
-	
-	var res0 = Commands.apply_command(state, {"player_id": 0, "action": "build", "layer": "top", "x": 0, "y": 0, "building_id": "bakery"})
-	var res1 = Commands.apply_command(state, {"player_id": 1, "action": "build", "layer": "bottom", "x": 5, "y": 5, "building_id": "still"})
-	var res2 = Commands.apply_command(state, {"player_id": 1, "action": "build", "layer": "bottom", "x": 6, "y": 5, "building_id": "valve"})
-	
-	if not res0.get("ok", false) or not res1.get("ok", false) or not res2.get("ok", false):
-		printerr("FAIL: Initial setup commands failed: ", res0, " ", res1, " ", res2)
-		quit(1)
+	var setup: Array[Dictionary] = [
+		{"player_id": 0, "action": "build", "layer": "top", "x": 0, "y": 0, "building_id": "bakery"},
+		{"player_id": 1, "action": "build", "layer": "bottom", "x": 5, "y": 5, "building_id": "still"},
+		{"player_id": 1, "action": "build", "layer": "bottom", "x": 6, "y": 5, "building_id": "valve"},
+		{"player_id": 1, "action": "build", "layer": "top", "x": 5, "y": 5, "building_id": "vent_shaft"},
+	]
+	for cmd in setup:
+		if not bool(Commands.apply_command(state, cmd).get("ok", false)):
+			printerr("setup failed: ", cmd)
+			return null
+	return state
+
+
+func _initialize() -> void:
+	print("Starting Sim Stress Test (%d live ticks)..." % TOTAL_TICKS)
+	var state: WorldStateScript = _new_match()
+	if state == null:
+		_fail("WorldState initialization/setup failed.")
 		return
-		
-	var snap_p0: Dictionary = Snapshot.build_snapshot(state, 0)
-	var p1_snap_in_p0 = snap_p0["players"][1]
-	var p1_snap_str = JSON.stringify(p1_snap_in_p0)
-	if p1_snap_str.contains("still") or p1_snap_str.contains("dirty_money") or p1_snap_in_p0.has("bottom_grid"):
-		printerr("FAIL: Fog of war leak detected! Player 0 can see Player 1's secret bottom layer data.")
-		quit(1)
-		return
-	print("Fog of war check passed: Player 1's bottom layer is fully hidden from Player 0.")
-	
-	for tick in range(1, 5001):
-		if tick % 10 == 0:
+
+	var matches: int = 1
+	var live_ticks: int = 0
+	var match_tick: int = 0
+	while live_ticks < TOTAL_TICKS:
+		if state.match_over:
+			# Restart so every one of TOTAL_TICKS actually simulates something.
+			state = _new_match()
+			if state == null:
+				_fail("re-initialization failed")
+				return
+			matches += 1
+			match_tick = 0
+		match_tick += 1
+
+		if match_tick % 10 == 0:
 			Commands.apply_command(state, {"player_id": 0, "action": "bribe"})
-			Commands.apply_command(state, {"player_id": 1, "action": "toggle_valve", "x": 6, "y": 5})
-			Commands.apply_command(state, {"player_id": 0, "action": "toggle_valve", "x": 6, "y": 5})
-			Commands.apply_command(state, {"player_id": 0, "action": "sabotage_vent_steam", "target_player_id": 1})
-			
-		if tick == 100:
-			var inv_res = Commands.apply_command(state, {"player_id": 0, "action": "build", "layer": "top", "x": 0, "y": 0, "building_id": "bakery"})
-			if inv_res.get("ok", false):
-				printerr("FAIL: Invalid command (building on occupied cell) was accepted!")
-				quit(1)
+			Commands.apply_command(state, {"player_id": 0, "action": "sabotage_vent_steam"})
+			var valve_res: Dictionary = Commands.apply_command(state, {"player_id": 1, "action": "toggle_valve", "x": 6, "y": 5})
+			if not bool(valve_res.get("ok", false)):
+				_fail("valid toggle_valve rejected at tick %d: %s" % [match_tick, valve_res])
 				return
-				
+			if bool(Commands.apply_command(state, {"player_id": 0, "action": "toggle_valve", "x": 6, "y": 5}).get("ok", false)):
+				_fail("toggle_valve accepted on a cell without own valve")
+				return
+
+		if match_tick == 100:
+			if bool(Commands.apply_command(state, {"player_id": 0, "action": "build", "layer": "top", "x": 0, "y": 0, "building_id": "bakery"}).get("ok", false)):
+				_fail("Invalid command (building on occupied cell) was accepted!")
+				return
+			# Switching the still off must stop steam generation.
+			if not bool(Commands.apply_command(state, {"player_id": 1, "action": "toggle_building", "layer": "bottom", "x": 5, "y": 5}).get("ok", false)):
+				_fail("toggle_building rejected")
+				return
+		if match_tick == 130:
+			if state.players[1].steam_pressure > 5.0:
+				_fail("still kept producing steam while switched off: %f" % state.players[1].steam_pressure)
+				return
+			Commands.apply_command(state, {"player_id": 1, "action": "toggle_building", "layer": "bottom", "x": 5, "y": 5})
+
 		TickEngine.tick(state)
-		
-		for p in state.players:
-			if is_nan(p.steam_pressure) or is_inf(p.steam_pressure) or p.steam_pressure < 0.0:
-				printerr("FAIL: Invalid steam_pressure at tick ", tick, " player ", p.player_id, ": ", p.steam_pressure)
-				quit(1)
+		live_ticks += 1
+
+		for p_var in state.players:
+			var p: WorldStateScript.PlayerState = p_var
+			if not is_finite(p.steam_pressure) or p.steam_pressure < 0.0:
+				_fail("Invalid steam_pressure at tick %d player %d: %f" % [match_tick, p.player_id, p.steam_pressure])
 				return
-			if is_nan(p.suspicion) or is_inf(p.suspicion) or p.suspicion < 0.0:
-				printerr("FAIL: Invalid suspicion at tick ", tick, " player ", p.player_id, ": ", p.suspicion)
-				quit(1)
+			if not is_finite(p.suspicion) or p.suspicion < 0.0:
+				_fail("Invalid suspicion at tick %d player %d: %f" % [match_tick, p.player_id, p.suspicion])
 				return
 			if p.legal_money < 0 or p.dirty_money < 0:
-				printerr("FAIL: Negative money at tick ", tick, " player ", p.player_id, ": legal=", p.legal_money, ", dirty=", p.dirty_money)
-				quit(1)
+				_fail("Negative money at tick %d player %d" % [match_tick, p.player_id])
 				return
-				
-		if tick % 1000 == 0:
-			print("Completed ", tick, " ticks successfully.")
-			
-	print("SUCCESS: Sim Stress Test completed 5000 ticks without errors or violations.")
+
+		if live_ticks % FOG_CHECK_EVERY == 0:
+			for viewer in range(2):
+				var err: String = FogContract.check_snapshot(Snapshot.build_snapshot(state, viewer), viewer)
+				if err != "":
+					_fail("fog leak at tick %d viewer %d: %s" % [match_tick, viewer, err])
+					return
+
+		if live_ticks % 1000 == 0:
+			print("Completed ", live_ticks, " live ticks (match #", matches, ").")
+
+	print("SUCCESS: %d live ticks over %d matches, no violations or fog leaks." % [live_ticks, matches])
 	quit(0)

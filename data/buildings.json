@@ -5,9 +5,13 @@
     "layer": "top",
     "cost": {"legal_money": 150},
     "upkeep": {"legal_money": 10},
-    "alibi_gain": 5,
+    "alibi_gain": 12,
+    "alibi_radius": 2,
+    "launder_rate": 15,
+    "launder_fee": 0.25,
+    "launder_radius": 2,
     "suspicion_reduction": 2.0,
-    "description": "Legal storefront providing income and alibi."
+    "description": "Legal storefront providing alibi and laundering dirty money nearby."
   },
   "jazz_club": {
     "id": "jazz_club",
@@ -15,9 +19,13 @@
     "layer": "top",
     "cost": {"legal_money": 500},
     "upkeep": {"legal_money": 40},
-    "alibi_gain": 15,
+    "alibi_gain": 30,
+    "alibi_radius": 3,
+    "launder_rate": 40,
+    "launder_fee": 0.15,
+    "launder_radius": 3,
     "suspicion_reduction": 8.0,
-    "description": "High-end venue that significantly lowers suspicion and generates legal money."
+    "description": "High-end venue that provides wide alibi and high-volume laundering."
   },
   "vent_shaft": {
     "id": "vent_shaft",
@@ -35,6 +43,7 @@
     "cost": {"dirty_money": 200},
     "upkeep": {"dirty_money": 15},
     "steam_generation": 15.0,
+    "still_vent_radius": 3,
     "recipe_id": "moonshine_production",
     "description": "Underground still producing dirty money at the cost of high steam pressure."
   },
@@ -44,8 +53,8 @@
     "layer": "bottom",
     "cost": {"dirty_money": 100},
     "upkeep": {"dirty_money": 5},
-    "capacity": 50,
-    "description": "Storage buffer for contraband goods and hiding evidence."
+    "capacity": 500,
+    "description": "Storage buffer for dirty money and hiding evidence."
   },
   "valve": {
     "id": "valve",
