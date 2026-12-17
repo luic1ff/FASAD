@@ -1,0 +1,9 @@
+.godot/
+builds/
+*.import
+*.png
+*.jpg
+*.wav
+*.ogg
+*.glb
+*.ttf
