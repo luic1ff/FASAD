@@ -2,3 +2,7 @@
 builds/
 export_presets.cfg
 *.translation
+_backup_ui
+.idea
+.VSCode/
+FASAD-UI.patch

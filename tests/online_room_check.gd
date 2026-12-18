@@ -18,6 +18,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--lobby="):
 			_lobby = a.trim_prefix("--lobby=")
+	await process_frame # the tree must be running before HTTPRequest can be used
 	var code: String = await _create_room()
 	if code == "":
 		return
