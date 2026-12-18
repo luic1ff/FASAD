@@ -3,6 +3,11 @@ extends Node
 # Run: Godot_console.exe --headless --path . res://src/server/dedicated_main.tscn -- --port=7777
 
 const DEFAULT_PORT: int = 7777
+# --ws: an online room behind the lobby (WebSocket on 127.0.0.1). --idle-exit=SEC: quit when nobody
+# has been connected for SEC seconds, so empty rooms free the machine.
+var _net: Node = null
+var _idle_limit: float = 0.0
+var _idle: float = 0.0
 
 
 func _ready() -> void:
@@ -13,12 +18,29 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	net_service.connect("connection_status_changed", _on_status_changed)
-	var err: int = int(net_service.call("start_server", port, true))
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var mode: String = "regions" if args.has("--mode=regions") else "city"
+	for a in args:
+		if a.begins_with("--idle-exit="):
+			_idle_limit = float(a.trim_prefix("--idle-exit="))
+	_net = net_service
+	var err: int = int(net_service.call("start_server", port, true, mode, args.has("--ws")))
 	if err != OK:
 		printerr("Dedicated: failed to start on port ", port, " (error ", err, ")")
 		get_tree().quit(1)
 		return
-	print("Dedicated: listening on port ", port)
+	print("Dedicated: listening on port ", port, " mode ", mode, " ws ", args.has("--ws"))
+
+
+func _process(delta: float) -> void:
+	if _idle_limit <= 0.0 or _net == null:
+		return
+	var players: Dictionary = _net.get("_peer_to_player")
+	var pending: Dictionary = _net.get("_pending_peers")
+	_idle = 0.0 if not players.is_empty() or not pending.is_empty() else _idle + delta
+	if _idle > _idle_limit:
+		print("Dedicated: room empty for ", int(_idle_limit), " s, closing")
+		get_tree().quit(0)
 
 
 static func _parse_port(args: PackedStringArray) -> int:

@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/period/wood_texture.tres" id="1_jit4x"]
+
+[resource]
+albedo_color = Color(0.45490196, 0.23137255, 0.16862746, 1)
+albedo_texture = ExtResource("1_jit4x")
+roughness = 0.92
+uv1_scale = Vector3(1.5, 1.5, 1.5)
+uv1_triplanar = true

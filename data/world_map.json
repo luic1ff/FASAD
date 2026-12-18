@@ -1,0 +1,40 @@
+{
+  "_comment": "World of the «Регионы» mode, built from a fixed seed: the same map on every client and server. A continent with a ragged coast, two rivers (roads cross them as bridges), lakes and forests. Regions grow around their seeds: 'size' is the region's rough side in tiles (area ~ size x size). deposits = mineral kinds placed in the region; resources = crops that only grow there (DESIGN.md: clay, forest, wheat, sheep and corn are everywhere, the rest is rare).",
+  "seed": 1927,
+  "size": [420, 380],
+  "margin": 4,
+  "coast": {"radius": 0.47, "noise": 0.07, "noise_freq": 3.0, "stretch": [1.08, 0.98]},
+  "rivers": [
+    {"from": [0.33, 0.0], "to": [0.38, 1.0], "width": 2.2, "meander_waves": 3.5, "meander": 9.0},
+    {"from": [1.0, 0.46], "to": [0.36, 0.56], "width": 1.6, "meander_waves": 2.5, "meander": 6.0}
+  ],
+  "lakes": {"frequency": 0.045, "threshold": 0.62},
+  "forest": {"frequency": 0.03, "threshold": 0.12, "detail": 0.35},
+  "region_warp": 14.0,
+  "_mountains": "Ridges where ridged noise passes 'ridge' inside patches where the mask noise passes 'mask'. Iron, coal and limestone lie only at the foot of a mountain; a region that has them but no mountains gets a massif of massif_tiles.",
+  "mountains": {"frequency": 0.018, "ridge": 0.85, "mask_frequency": 0.007, "mask": 0.15, "coast_gap": 4, "massif_tiles": 70, "ore_kinds": ["iron", "coal", "stone"]},
+  "deposit_blobs": {"clay": [4, 5, 9], "rare": [3, 4, 8]},
+  "_district_types": "Every region is a district of the simulation: police = how fast heat builds up there.",
+  "district_types": {
+    "region": {"name": "Регион", "color": [0.4, 0.45, 0.3], "land_price": 0, "base_pop": 0, "wealth": 1.0, "block": 8, "wage": 0.0, "max_tier": 1, "start_tier": 1, "police": 1.0}
+  },
+  "regions": [
+    {"name": "Новая Англия", "type": "region", "at": [0.83, 0.2], "size": 80, "deposits": ["clay", "stone", "sand"], "resources": []},
+    {"name": "Пенсильвания", "type": "region", "at": [0.64, 0.27], "size": 120, "deposits": ["clay", "coal", "iron"], "resources": []},
+    {"name": "Аппалачи", "type": "region", "at": [0.72, 0.62], "size": 100, "deposits": ["clay", "coal", "stone"], "resources": []},
+    {"name": "Огайо", "type": "region", "at": [0.5, 0.38], "size": 110, "deposits": ["clay", "iron", "sand"], "resources": []},
+    {"name": "Озёрный край", "type": "region", "at": [0.42, 0.13], "size": 90, "deposits": ["clay", "sand", "stone"], "resources": ["fruit"]},
+    {"name": "Иллинойс", "type": "region", "at": [0.22, 0.3], "size": 130, "deposits": ["clay", "coal"], "resources": []},
+    {"name": "Кентукки", "type": "region", "at": [0.53, 0.66], "size": 90, "deposits": ["clay", "coal"], "resources": ["tobacco"]},
+    {"name": "Миссури", "type": "region", "at": [0.21, 0.62], "size": 110, "deposits": ["clay", "stone", "iron"], "resources": ["fruit"]},
+    {"name": "Канзас", "type": "region", "at": [0.07, 0.47], "size": 140, "deposits": ["clay", "sand"], "resources": []},
+    {"name": "Дельта", "type": "region", "at": [0.38, 0.87], "size": 120, "deposits": ["clay", "sand"], "resources": ["tobacco", "fruit"]},
+    {"name": "Флорида", "type": "region", "at": [0.74, 0.88], "size": 70, "deposits": ["clay", "stone"], "resources": ["fruit"]}
+  ],
+  "start_positions": [
+    {"near": [0.64, 0.27]},
+    {"near": [0.22, 0.3]},
+    {"near": [0.53, 0.66]},
+    {"near": [0.21, 0.62]}
+  ]
+}

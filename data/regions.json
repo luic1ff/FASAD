@@ -1,0 +1,62 @@
+{
+  "_comment": "Balance of the «Регионы» mode (DESIGN.md §4.1). Money and goods per minute unless named otherwise. Trucks, upkeep and the underground still use data/balance.json.",
+  "start_money": 4000,
+  "start_goods": {"wood": 40},
+  "start_trucks": 2,
+  "road_cost": 4,
+  "bridge_cost": 30,
+  "road_max_per_command": 80,
+  "road_demolish_refund": 0.0,
+  "_people": "A house holds capacity residents of its tier. Residents move towards capacity x (min_fill + (1 - min_fill) x happiness), where happiness = the share of the tier's needs met (goods from your storehouses in the region through a market, services by radius). Taxes per minute = residents x tax x (tax_floor + (1 - tax_floor) x happiness); below riot_below the house riots and pays nothing. Every resident gives workforce_per_resident hands to buildings of its tier.",
+  "workforce_per_resident": 0.5,
+  "min_fill": 0.25,
+  "residents_per_sec": 0.15,
+  "tax_floor": 0.4,
+  "riot_below": 0.3,
+  "riot_grace_sec": 90,
+  "satisfaction_window_sec": 45,
+  "upgrade_satisfaction": 0.75,
+  "upgrade_fill": 0.9,
+  "_tiers": "Resident tiers of this mode, lowest first. needs: goods (consumed per resident per minute) and services (a building of that service within its radius). upgrade: materials to raise a house from this tier to the next.",
+  "tiers": [
+    {
+      "name": "Селяне", "capacity": 4, "tax": 1.0, "color": [0.75, 0.62, 0.42],
+      "goods": {"bread": 0.05, "clothes": 0.03}, "services": ["market"],
+      "upgrade": {"wood": 3}
+    },
+    {
+      "name": "Рабочие", "capacity": 8, "tax": 1.6, "color": [0.8, 0.62, 0.45],
+      "goods": {"bread": 0.05, "clothes": 0.03, "canned": 0.04, "coal": 0.02}, "services": ["market", "church"],
+      "upgrade": {"brick": 2, "steel": 1}
+    },
+    {
+      "name": "Служащие", "capacity": 12, "tax": 2.6, "color": [0.55, 0.75, 0.95],
+      "goods": {"bread": 0.04, "clothes": 0.04, "canned": 0.04, "coal": 0.02, "soda": 0.03}, "services": ["market", "church", "school"],
+      "upgrade": {"steel": 2, "concrete": 1, "glass": 1}
+    },
+    {
+      "name": "Богачи", "capacity": 16, "tax": 4.0, "color": [1.0, 0.82, 0.4],
+      "goods": {"bread": 0.03, "clothes": 0.05, "canned": 0.03, "coal": 0.02, "soda": 0.04, "cigars": 0.03}, "services": ["market", "church", "school", "theatre"]
+    }
+  ],
+  "_halls": "Town hall levels: r_in = housing radius, r_out = radius for everything else (tiles from the hall's centre), minis = how many mini town halls you may own. upgrade = materials for the next level, need_houses = how many houses of need_tier (0 = Селяне) you must have. Radii of different players never overlap.",
+  "town_hall_levels": [
+    {"r_in": 8, "r_out": 16, "minis": 1, "upgrade": {"wood": 10, "brick": 10}, "need_tier": 1, "need_houses": 8},
+    {"r_in": 11, "r_out": 21, "minis": 2, "upgrade": {"brick": 10, "steel": 10}, "need_tier": 2, "need_houses": 8},
+    {"r_in": 14, "r_out": 26, "minis": 3, "upgrade": {"steel": 10, "concrete": 8, "glass": 6}, "need_tier": 3, "need_houses": 8},
+    {"r_in": 17, "r_out": 31, "minis": 4}
+  ],
+  "mini_hall": {"r_in": 4, "r_out": 8},
+  "_deposits": "Mineral deposits on the map: shown on the ground, mines and pits must stand on them.",
+  "deposits": {
+    "clay": {"name": "Глина", "color": [0.66, 0.42, 0.3]},
+    "iron": {"name": "Железо", "color": [0.5, 0.32, 0.3]},
+    "coal": {"name": "Уголь", "color": [0.16, 0.16, 0.18]},
+    "stone": {"name": "Известняк", "color": [0.82, 0.8, 0.72]},
+    "sand": {"name": "Песок", "color": [0.9, 0.8, 0.55]}
+  },
+  "resources": {
+    "fruit": {"name": "Фрукты"},
+    "tobacco": {"name": "Табак"}
+  }
+}

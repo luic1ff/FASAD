@@ -9,6 +9,7 @@ const Logistics = preload("res://src/sim/logistics.gd")
 const Society = preload("res://src/sim/society.gd")
 const Population = preload("res://src/sim/population.gd")
 const Underworld = preload("res://src/sim/underworld.gd")
+const Regions = preload("res://src/sim/regions.gd")
 
 
 static func tick(state: WorldStateScript) -> void:
@@ -16,14 +17,18 @@ static func tick(state: WorldStateScript) -> void:
 	state.roll_stat_window()
 	state.refresh_networks()
 	_production(state)
-	_sales(state)
+	if not state.is_regions(): # in «Регионы» houses take goods from storehouses (regions.gd)
+		_sales(state)
 	if state.tick_number % state.data.bal_i("dispatch_interval_ticks") == 0:
 		Logistics.dispatch(state)
 	Logistics.move_trucks(state)
 	_upkeep(state)
 	if state.tick_number % state.data.tick_rate == 0:
-		Society.update(state)
-		Population.update(state)
+		if state.is_regions():
+			Regions.update(state)
+		else:
+			Society.update(state)
+			Population.update(state)
 		Underworld.update(state)
 
 
@@ -39,6 +44,10 @@ static func _production(state: WorldStateScript) -> void:
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
 		var def: Dictionary = data.building_def(b.type_id)
+		if b.blueprint:
+			b.status = "blueprint"
+			b.status_good = ""
+			continue
 		if state.is_sealed(b):
 			b.status = "sealed"
 			b.status_good = ""
@@ -47,10 +56,15 @@ static func _production(state: WorldStateScript) -> void:
 			b.status = "paused"
 			b.status_good = ""
 			continue
+		if def.has("house"):
+			continue # its status (riot, no market) comes from regions.gd
 		if def.has("recipe"):
 			_run_recipe(state, b, def)
 		elif def.has("sells"):
 			_shop_status(state, b, def, no_customer_ticks)
+		elif def.has("service") and staff_ratio(state, b) <= 0.0:
+			b.status = "no_workers"
+			b.status_good = ""
 		else:
 			b.status = "ok"
 			b.status_good = ""
@@ -209,6 +223,8 @@ static func _upkeep(state: WorldStateScript) -> void:
 	per_player.fill(0.0)
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
+		if b.blueprint:
+			continue
 		var per_min: float = float(data.building_def(b.type_id).get("upkeep_per_min", 0.0))
 		if b.paused:
 			per_min *= paused_factor

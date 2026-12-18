@@ -1,29 +1,27 @@
 extends CanvasLayer
-# HUD in the look of a 1920s brass-and-walnut dashboard: money, trucks and clock plaques, a banner
-# with the district under the camera, a build bar with tabs and cards (icons rendered from the
-# game's own models), a compass, the goal card, the info panel with need bars, and the underground
-# (Tab: the camera goes down to your tunnels).
-
+# The gameplay shell, contextual panels and city controls share one canvas and theme.
+const MainMenu = preload("res://src/client/ui/main_menu.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const IconFactoryScript = preload("res://src/client/ui/icon_factory.gd")
 
 const PHASE_NAMES: Dictionary = {"dawn": "утро", "day": "день", "dusk": "вечер", "night": "ночь"}
 const CASE_NAMES: Array[String] = ["", "Слухи", "Проверка", "Обыск"]
 const HUD_LAYER: int = 10
-const MESSAGE_LIFETIME_SEC: float = 7.0
-const MAX_MESSAGES: int = 6
-const TEXT_COLOR: Color = Color(0.95, 0.9, 0.8)
-const MUTED: Color = Color(0.72, 0.66, 0.56)
-const GOLD: Color = Color(0.95, 0.78, 0.45)
-const BRASS: Color = Color(0.7, 0.52, 0.28)
-const BRASS_DARK: Color = Color(0.38, 0.27, 0.14)
-const WALNUT: Color = Color(0.13, 0.09, 0.065, 0.95)
-const OXBLOOD: Color = Color(0.45, 0.12, 0.1)
-const BAR_GOOD: Color = Color(0.5, 0.78, 0.38)
-const BAR_MID: Color = Color(0.92, 0.72, 0.3)
-const BAR_BAD: Color = Color(0.92, 0.38, 0.28)
-const DIRTY_COLOR: Color = Color(0.8, 0.58, 1.0)
-const HEAT_COLOR: Color = Color(1.0, 0.42, 0.28)
+const TOAST_SEC: float = 6.0
+const MAX_JOURNAL: int = 120
+const MINIMAP_PX: int = 148
+const TEXT_COLOR: Color = Color("#fff3df")
+const MUTED: Color = Color("#b8cac5")
+const GOLD: Color = Color("#f3cf87")
+const BRASS: Color = Color("#bca173")
+const BRASS_DARK: Color = Color("#526768")
+const INK: Color = Color("#0e2024")
+const OXBLOOD: Color = Color("#5e302d")
+const BAR_GOOD: Color = Color("#83e4bb")
+const BAR_MID: Color = Color("#f2c366")
+const BAR_BAD: Color = Color("#ff9984")
+const DIRTY_COLOR: Color = Color("#dac3ff")
+const HEAT_COLOR: Color = Color("#ffab86")
 const SURFACE_TABS: Array[Dictionary] = [
 	{"id": "farm", "title": "СЫРЬЁ"},
 	{"id": "factory", "title": "ПРОИЗВОДСТВО"},
@@ -35,6 +33,13 @@ const UNDER_TABS: Array[Dictionary] = [
 	{"id": "brew", "title": "ЦЕХА"},
 	{"id": "bar", "title": "БАРЫ"},
 ]
+const TOP_BAR_MARGIN: int = 12
+const JOURNAL_WIDTH: int = 496
+const SIDE_TOP: int = 80 # panels under the top strip start here
+const UI_SCALE_MIN: float = 0.6
+const UI_SCALE_MAX: float = 1.2
+const UI_SCALE_DEFAULT: float = 1.0
+const SETTINGS_PATH: String = "user://ui_settings.cfg"
 const HOTKEYS: Array[Key] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
 
 @export var city_view_path: NodePath = NodePath("../CityView")
@@ -46,29 +51,36 @@ var _icons: IconFactoryScript = null
 var _font_body: Font = null
 var _font_title: Font = null
 
-var _menu_panel: PanelContainer = null
-var _menu_status: Label = null
-var _ip_input: LineEdit = null
-var _port_input: LineEdit = null
-var _menu_game_box: VBoxContainer = null
-var _rematch_btn: Button = null
+var _menu_panel: MainMenu
+var _game_ui: Control
+var _paused_by_menu: bool = false
+var _journal_shade: ColorRect
+var _journal_empty: Label
+var _journal_scroll: ScrollContainer
+var _case_btn: Button
+var _case_target: int = -1
+var _dirty_column: Control
+var _ui_scale: float = UI_SCALE_DEFAULT
 
-var _top_bar: HBoxContainer = null
+var _top_bar: HBoxContainer
+var _truck_icon: TextureRect
+var _notices: VBoxContainer
 var _money_lbl: Label = null
 var _flow_lbl: Label = null
 var _dirty_lbl: Label = null
 var _trucks_lbl: Label = null
 var _truck_btn: Button = null
 var _clock_lbl: Label = null
-var _clock_badge: Control = null
+var _day_lbl: Label
 var _speed_box: HBoxContainer = null
 var _speed_buttons: Dictionary = {} # speed int (0 = pause) -> Button
 var _under_btn: Button = null
 var _heat_btn: Button = null
 var _banner: PanelContainer = null
+var _banner_district: int = -1
 var _banner_title: Label = null
-var _banner_chips: HBoxContainer = null
-var _compass: Control = null
+var _banner_chips: HFlowContainer
+var _compass: Compass
 
 var _build_bar: PanelContainer = null
 var _tab_row: HBoxContainer = null
@@ -86,48 +98,100 @@ var _info_title: Label = null
 var _ui_items: Array[Control] = []
 var _ui_cursor: int = 0
 
-var _log_box: VBoxContainer = null
-var _messages: Array[Dictionary] = [] # {label, ttl}
+var _minimap: Minimap = null
+var _minimap_panel: PanelContainer = null
+var _minimap_built: bool = false
+var _owner_colors: Array = []
+var _journal_panel: PanelContainer = null
+var _journal_col: VBoxContainer = null
+var _journal_btn: Button = null
+var _journal_unread: int = 0
+var _journal_alert: bool = false
+var _toast_lbl: Label = null
+var _toast_ttl: float = 0.0
 var _last_event_seq: int = 0
+var _region_view: Node = null # «Регионы»: region_view.gd and region_hud.gd take over the screen
+var _regions_hud: Node = null
 
 
-# ---------------------------------------------------------------- brass gauges (drawn, no textures)
+# Godot's default tooltips grow to the longest line, including complete recipes.
+class BuildCard:
+	extends Button
 
-class Badge:
+	func _make_custom_tooltip(for_text: String) -> Object:
+		var label: Label = Label.new()
+		label.text = for_text
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = 330
+		label.add_theme_font_override("font", get_theme_default_font())
+		label.add_theme_font_size_override("font_size", 15)
+		label.add_theme_color_override("font_color", TEXT_COLOR)
+		return label
+
+
+# The map stays north-up. The viewfinder follows both rotation and zoom.
+class Minimap:
 	extends Control
-	var kind: String = "coin" # coin | clock | icon
-	var tex: Texture2D = null
-	var hour: float = 8.0
-	var font: Font = null
+	signal picked(tile: Vector2)
+	var tex: ImageTexture = null
+	var map_size: Vector2 = Vector2(80, 80)
+	var dots: Array = [] # [tile centre, owner colour, radius, mine]
+	var tunnels: Array = []
+	var cam_tile: Vector2 = Vector2(-1, -1)
+	var yaw: float = 0.0
+	var footprint: PackedVector2Array = []
+
+	# Project the viewport corners onto the same plane used for placement.
+	func update_camera(cam: Camera3D, plane_y: float, tile_size: float) -> void:
+		var area: Rect2 = cam.get_viewport().get_visible_rect()
+		var ground: Plane = Plane(Vector3.UP, plane_y)
+		footprint.clear()
+		for uv in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
+			var corner: Vector2 = area.size * uv
+			var hit: Variant = ground.intersects_ray(cam.project_ray_origin(corner), cam.project_ray_normal(corner))
+			if hit == null:
+				footprint.clear()
+				break
+			var tile: Vector2 = Vector2(hit.x, hit.z) / tile_size + map_size * 0.5
+			footprint.append(tile / map_size * size)
+		if not footprint.is_empty():
+			footprint.append(footprint[0])
+		queue_redraw()
 
 	func _draw() -> void:
-		var c: Vector2 = size * 0.5
-		var r: float = minf(size.x, size.y) * 0.5 - 1.0
-		draw_circle(c, r, Color(0.38, 0.27, 0.14))
-		draw_circle(c, r - 2.5, Color(0.78, 0.6, 0.32))
-		draw_circle(c, r - 5.0, Color(0.16, 0.11, 0.08))
-		match kind:
-			"coin":
-				draw_circle(c + Vector2(-5, 4), r * 0.42, Color(0.62, 0.48, 0.2))
-				draw_circle(c + Vector2(4, -3), r * 0.42, Color(0.95, 0.78, 0.38))
-				draw_circle(c + Vector2(4, -3), r * 0.34, Color(0.85, 0.66, 0.28))
-				if font != null:
-					draw_string(font, c + Vector2(-2, 5), "$", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.45, 0.3, 0.1))
-			"clock":
-				draw_circle(c, r - 7.0, Color(0.93, 0.87, 0.72))
-				for i in range(12):
-					var a: float = TAU * float(i) / 12.0
-					var dir: Vector2 = Vector2(sin(a), -cos(a))
-					draw_line(c + dir * (r - 9.0), c + dir * (r - 13.0), Color(0.3, 0.22, 0.12), 2.0)
-				var ha: float = TAU * fmod(hour, 12.0) / 12.0
-				var ma: float = TAU * fmod(hour, 1.0)
-				draw_line(c, c + Vector2(sin(ha), -cos(ha)) * (r * 0.45), Color(0.15, 0.1, 0.05), 3.0)
-				draw_line(c, c + Vector2(sin(ma), -cos(ma)) * (r * 0.68), Color(0.15, 0.1, 0.05), 2.0)
-				draw_circle(c, 3.0, Color(0.6, 0.15, 0.1))
-			_:
-				if tex != null:
-					var s: float = (r - 5.0) * 1.7
-					draw_texture_rect(tex, Rect2(c - Vector2(s, s) * 0.5, Vector2(s, s)), false)
+		if tex == null:
+			return
+		var k: Vector2 = size / map_size
+		draw_texture_rect(tex, Rect2(Vector2.ZERO, size), false)
+		for index in tunnels:
+			var cell: Vector2 = Vector2(int(index) % int(map_size.x), floorf(float(index) / map_size.x))
+			draw_rect(Rect2(cell * k, k), DIRTY_COLOR)
+		for d in dots:
+			var c: Vector2 = (d[0] as Vector2) * k
+			var h: float = float(d[2])
+			draw_circle(c, h + 1.0, INK)
+			if d[3]:
+				draw_circle(c, h, GOLD)
+			else:
+				draw_rect(Rect2(c - Vector2(h, h), Vector2(h, h) * 2.0), d[1] as Color)
+		if cam_tile.x >= 0.0:
+			var cp: Vector2 = cam_tile * k
+			var a: float = deg_to_rad(-yaw)
+			var forward: Vector2 = Vector2(sin(a), -cos(a))
+			var right: Vector2 = Vector2(-forward.y, forward.x)
+			if not footprint.is_empty():
+				draw_polyline(footprint, INK, 3.0, true)
+				draw_polyline(footprint, TEXT_COLOR, 1.3, true)
+			draw_colored_polygon(PackedVector2Array([cp + forward * 6, cp - right * 4 - forward * 3, cp + right * 4 - forward * 3]), TEXT_COLOR)
+		draw_rect(Rect2(Vector2.ZERO, size), BRASS, false, 1.0)
+
+	func _gui_input(event: InputEvent) -> void:
+		var click: bool = event is InputEventMouseButton and (event as InputEventMouseButton).pressed and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+		var drag: bool = event is InputEventMouseMotion and ((event as InputEventMouseMotion).button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
+		if click or drag:
+			var pos: Vector2 = (event as InputEventMouse).position
+			picked.emit((pos / size * map_size).floor().clamp(Vector2.ZERO, map_size - Vector2.ONE))
+			accept_event()
 
 
 class Compass:
@@ -138,21 +202,15 @@ class Compass:
 	func _draw() -> void:
 		var c: Vector2 = size * 0.5
 		var r: float = minf(size.x, size.y) * 0.5 - 2.0
-		draw_circle(c, r, Color(0.38, 0.27, 0.14))
-		draw_circle(c, r - 3.0, Color(0.78, 0.6, 0.32))
-		draw_circle(c, r - 7.0, Color(0.9, 0.84, 0.68))
-		var rot: float = deg_to_rad(-yaw)
-		for i in range(8):
-			var a: float = rot + TAU * float(i) / 8.0
-			var long: bool = i % 2 == 0
-			var tip: Vector2 = c + Vector2(sin(a), -cos(a)) * (r - 10.0) * (1.0 if long else 0.6)
-			var side: Vector2 = Vector2(cos(a), sin(a)) * (7.0 if long else 4.0)
-			var col: Color = Color(0.55, 0.14, 0.1) if i == 0 else (Color(0.3, 0.22, 0.12) if long else Color(0.55, 0.45, 0.3))
-			draw_colored_polygon(PackedVector2Array([c + side, tip, c - side]), col)
-		draw_circle(c, 4.0, Color(0.78, 0.6, 0.32))
-		if font != null:
-			var n: Vector2 = c + Vector2(sin(rot), -cos(rot)) * (r - 4.0)
-			draw_string(font, n + Vector2(-5, 5), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.55, 0.14, 0.1))
+		draw_circle(c, r, INK)
+		draw_arc(c, r - 1, 0, TAU, 64, BRASS, 1.3, true)
+		var rot: float = deg_to_rad(yaw)
+		var north: Vector2 = Vector2(sin(rot), -cos(rot))
+		var east: Vector2 = Vector2(-north.y, north.x)
+		for side in [-1, 1]:
+			draw_colored_polygon(PackedVector2Array([c - east * 5, c + north * side * (r - 12), c + east * 5]), GOLD if side == 1 else MUTED)
+		draw_circle(c, 2.5, INK)
+		draw_string(font, c + north * (r - 7) + Vector2(-4, 4), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, GOLD)
 
 
 # ---------------------------------------------------------------- setup
@@ -167,6 +225,7 @@ func _ready() -> void:
 	_view = get_node_or_null(city_view_path)
 	_net = get_node_or_null("/root/NetService")
 	_load_fonts()
+	_load_ui_scale()
 	for g in SURFACE_TABS:
 		for type_id in _data.buildings.keys():
 			if bool(_data.buildings[type_id].get("buildable", true)) and _build_group(str(type_id)) == str(g["id"]):
@@ -179,7 +238,9 @@ func _ready() -> void:
 	_build_ui()
 	if _net != null:
 		_net.connect("connection_status_changed", _on_connection_status)
-		_net.connect("command_rejected", func(reason: String) -> void: _push_message("Отказ: " + reason, Color(1.0, 0.45, 0.4)))
+		_net.connect("command_rejected", func(reason: String) -> void:
+			if not _regions_active():
+				_push_message("Отказ: " + reason, Color(1.0, 0.45, 0.4), true))
 		_net.connect("match_restarted", _on_match_restarted)
 	if _view != null:
 		_view.connect("snapshot_applied", _refresh)
@@ -221,60 +282,73 @@ func _build_group(type_id: String) -> String:
 	return "storage"
 
 
-func _style(bg: Color, border: Color, width: int = 2, radius: int = 6, shadow: int = 6) -> StyleBoxFlat:
+func _style(bg: Color, border: Color, width: int = 1, radius: int = 3, shadow: int = 5) -> StyleBoxFlat:
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
 	sb.set_border_width_all(width)
 	sb.set_corner_radius_all(radius)
-	sb.shadow_color = Color(0, 0, 0, 0.45)
+	sb.shadow_color = Color(0, 0, 0, 0.35)
 	sb.shadow_size = shadow
-	sb.set_content_margin_all(8)
+	sb.set_content_margin_all(10)
 	return sb
 
 
 func _make_theme() -> Theme:
 	var t: Theme = Theme.new()
-	if _font_body != null:
-		t.default_font = _font_body
-	t.default_font_size = 15
+	t.default_font = _font_body
+	t.default_font_size = 16
 	t.set_color("font_color", "Label", TEXT_COLOR)
-	t.set_stylebox("panel", "PanelContainer", _style(WALNUT, BRASS))
-	var normal: StyleBoxFlat = _style(Color(0.2, 0.14, 0.09), BRASS_DARK, 2, 5, 2)
-	normal.set_content_margin_all(5)
+	t.set_stylebox("panel", "PanelContainer", _style(INK, BRASS))
+	var normal: StyleBoxFlat = _style(Color("#193538"), Color("#647b78"), 1, 3, 0)
+	normal.set_content_margin_all(4)
 	normal.content_margin_left = 9
 	normal.content_margin_right = 9
 	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color(0.3, 0.21, 0.12)
-	hover.border_color = BRASS
+	hover.bg_color = Color("#28494b")
+	hover.border_color = GOLD
 	var pressed: StyleBoxFlat = normal.duplicate()
-	pressed.bg_color = Color(0.62, 0.45, 0.22)
-	pressed.border_color = GOLD
+	pressed.bg_color = GOLD
+	pressed.border_color = Color("#ffe9b0")
 	var disabled: StyleBoxFlat = normal.duplicate()
-	disabled.bg_color = Color(0.14, 0.11, 0.09, 0.8)
-	disabled.border_color = Color(0.3, 0.25, 0.2)
+	disabled.bg_color = Color("#132629")
+	disabled.border_color = Color("#36494b")
+	var focus: StyleBoxFlat = _style(Color.TRANSPARENT, TEXT_COLOR, 2, 3, 0)
+	focus.set_expand_margin_all(3)
 	t.set_stylebox("normal", "Button", normal)
 	t.set_stylebox("hover", "Button", hover)
 	t.set_stylebox("pressed", "Button", pressed)
 	t.set_stylebox("hover_pressed", "Button", pressed)
 	t.set_stylebox("disabled", "Button", disabled)
-	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	t.set_color("font_color", "Button", GOLD)
-	t.set_color("font_hover_color", "Button", Color(1.0, 0.9, 0.65))
-	t.set_color("font_pressed_color", "Button", Color(0.15, 0.08, 0.03))
-	t.set_color("font_hover_pressed_color", "Button", Color(0.15, 0.08, 0.03))
-	t.set_color("font_disabled_color", "Button", Color(0.5, 0.45, 0.38))
-	t.set_stylebox("panel", "TooltipPanel", _style(Color(0.1, 0.07, 0.05, 0.97), BRASS, 1, 4, 4))
+	for kind in ["Button", "HSlider", "LineEdit"]:
+		t.set_stylebox("focus", kind, focus)
+	t.set_color("font_color", "Button", TEXT_COLOR)
+	t.set_color("font_focus_color", "Button", TEXT_COLOR)
+	t.set_color("font_hover_color", "Button", GOLD)
+	t.set_color("font_pressed_color", "Button", INK)
+	t.set_color("font_hover_pressed_color", "Button", INK)
+	t.set_color("font_disabled_color", "Button", Color("#a3b4ae"))
+	t.set_stylebox("panel", "TooltipPanel", _style(INK, BRASS))
 	t.set_color("font_color", "TooltipLabel", TEXT_COLOR)
-	t.set_stylebox("normal", "LineEdit", _style(Color(0.08, 0.06, 0.04), BRASS_DARK, 1, 4, 0))
+	t.set_stylebox("normal", "LineEdit", _style(Color("#08171b"), BRASS_DARK, 1, 3, 0))
 	t.set_color("font_color", "LineEdit", TEXT_COLOR)
+	t.set_color("caret_color", "LineEdit", GOLD)
+	t.set_color("selection_color", "LineEdit", Color("#446264"))
+	var track: StyleBoxFlat = _style(BRASS_DARK, INK, 0, 2, 0)
+	track.set_content_margin_all(3)
+	var fill: StyleBoxFlat = track.duplicate()
+	fill.bg_color = GOLD
+	t.set_stylebox("slider", "HSlider", track)
+	t.set_stylebox("grabber_area", "HSlider", fill)
+	t.set_stylebox("grabber_area_highlight", "HSlider", fill)
 	return t
 
 
-func _panel(alpha: float = 0.95) -> PanelContainer:
-	var p: PanelContainer = PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _style(Color(WALNUT.r, WALNUT.g, WALNUT.b, alpha), BRASS))
-	return p
+func _panel(alpha: float = 0.97) -> PanelContainer:
+	var panel: PanelContainer = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _style(Color(INK, alpha), BRASS))
+	panel.mouse_force_pass_scroll_events = false
+	return panel
 
 
 func _label(text: String, size: int = 15, color: Color = TEXT_COLOR) -> Label:
@@ -292,42 +366,21 @@ func _title(text: String, size: int = 20, color: Color = GOLD) -> Label:
 	return l
 
 
-func _button(text: String, size: int = 14) -> Button:
+func _button(text: String, size: int = 15) -> Button:
 	var b: Button = Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size.y = 32
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.add_theme_font_size_override("font_size", size)
 	return b
 
 
-func _badge(kind: String, size: float = 54.0) -> Badge:
-	var b: Badge = Badge.new()
-	b.kind = kind
-	b.font = _font_title
-	b.custom_minimum_size = Vector2(size, size)
-	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return b
-
-
-# A brass plaque: medallion on the left, text column on the right. Returns [panel, column].
-func _plaque(badge: Control) -> Array:
-	var p: PanelContainer = _panel()
-	var sb: StyleBoxFlat = (p.get_theme_stylebox("panel") as StyleBoxFlat).duplicate()
-	sb.content_margin_left = 6
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	sb.content_margin_right = 12
-	sb.set_corner_radius_all(10)
-	p.add_theme_stylebox_override("panel", sb)
-	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	p.add_child(row)
-	row.add_child(badge)
-	var col: VBoxContainer = VBoxContainer.new()
-	col.add_theme_constant_override("separation", 1)
-	col.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_child(col)
-	return [p, col]
+func _space(row: Container) -> void:
+	var gap: Control = Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(gap)
 
 
 static func _hex(c: Color) -> String:
@@ -357,27 +410,91 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _make_theme()
 	add_child(root)
-	_build_top_bar(root)
-	_build_banner(root)
-	_build_build_bar(root)
-	_build_info_panel(root)
-	_build_goals(root)
-	_build_compass(root)
-	_build_log(root)
-	_build_menu(root)
+	_game_ui = Control.new()
+	_game_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_game_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_game_ui)
+	_notices = VBoxContainer.new()
+	_notices.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_notices.offset_top = SIDE_TOP
+	_notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notices.add_theme_constant_override("separation", 7)
+	_game_ui.add_child(_notices)
+	_build_banner(_notices)
+	_build_top_bar(_game_ui)
+	_build_build_bar(_game_ui)
+	_build_info_panel(_game_ui)
+	_build_goals(_game_ui)
+	_build_compass(_game_ui)
+	_build_minimap(_game_ui)
+	_build_journal(root)
+	_menu_panel = MainMenu.new()
+	root.add_child(_menu_panel)
+	_menu_panel.setup(_net, _font_title, _ui_scale, UI_SCALE_MIN, UI_SCALE_MAX)
+	_menu_panel.resume_requested.connect(_show_menu.bind(false))
+	_menu_panel.scale_changed.connect(_apply_ui_scale)
+	_game_ui.resized.connect(_layout_hud)
+	_build_bar.minimum_size_changed.connect(_fit_goal_panel)
+	_layout_hud()
+
+
+func _layout_hud() -> void:
+	var width: float = _game_ui.size.x
+	var compact: bool = width < 1110
+	_top_bar.add_theme_constant_override("separation", 4 if compact else 9)
+	_truck_icon.visible = not compact
+	# Reserve both side panels even when the selection is closed so notices stay put.
+	var span: float = clampf(width - 640.0, 316.0, 396.0)
+	var center: float = -25.0 if compact else 0.0
+	_notices.offset_left = center - span * 0.5
+	_notices.offset_right = center + span * 0.5
+	_banner_title.add_theme_font_size_override("font_size", 16 if compact else 18)
 
 
 # ---------------------------------------------------------------- info panel: a tiny immediate-mode UI
 # Each refresh describes the panel top to bottom (_ui_text, _ui_bar, ...); controls are reused
 # while the layout stays the same, so bars fill smoothly and buttons keep working.
 
-func _ui_begin() -> void:
+func _ui_begin(subject: String) -> void:
+	if not _info_panel.visible or _info_panel.get_meta("subject", "") != subject:
+		_info_panel.set_meta("subject", subject)
+		_info_scroll.scroll_vertical = 0
+	_info_panel.visible = true
 	_ui_cursor = 0
 
 
 func _ui_end() -> void:
 	for i in range(_ui_cursor, _ui_items.size()):
 		_ui_items[i].visible = false
+
+
+# Keep the same thin rule and measure across district, building and goal cards.
+func _section_rule() -> ColorRect:
+	var line: ColorRect = ColorRect.new()
+	line.color = BRASS_DARK
+	line.custom_minimum_size = Vector2(0, 1)
+	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return line
+
+
+func _meter(fill_color: Color) -> ProgressBar:
+	var bar: ProgressBar = ProgressBar.new()
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.custom_minimum_size = Vector2(0, 7)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.mouse_filter = Control.MOUSE_FILTER_PASS
+	var track: StyleBoxFlat = StyleBoxFlat.new()
+	track.bg_color = Color("#35494b")
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = fill_color
+	bar.add_theme_stylebox_override("background", track)
+	bar.add_theme_stylebox_override("fill", fill)
+	return bar
 
 
 func _ui_slot(kind: String) -> Control:
@@ -405,7 +522,8 @@ func _ui_make(kind: String) -> Control:
 			t.bbcode_enabled = true
 			t.fit_content = true
 			t.scroll_active = false
-			t.custom_minimum_size = Vector2(330, 0)
+			t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			t.add_theme_font_size_override("normal_font_size", 15)
 			t.add_theme_font_size_override("bold_font_size", 15)
 			t.add_theme_color_override("default_color", TEXT_COLOR)
@@ -414,58 +532,39 @@ func _ui_make(kind: String) -> Control:
 				t.add_theme_font_override("bold_font", _font_body)
 			return t
 		"header":
-			var box: VBoxContainer = VBoxContainer.new()
-			box.add_theme_constant_override("separation", 1)
-			var h: Label = _title("", 14, GOLD)
+			var box: HBoxContainer = HBoxContainer.new()
+			box.add_theme_constant_override("separation", 10)
+			var h: Label = _label("", 14, GOLD)
 			box.add_child(h)
-			var line: ColorRect = ColorRect.new()
-			line.color = BRASS_DARK
-			line.custom_minimum_size = Vector2(0, 1)
-			box.add_child(line)
+			box.add_child(_section_rule())
 			box.set_meta("label", h)
 			return box
 		"bar":
 			var row: HBoxContainer = HBoxContainer.new()
-			row.add_theme_constant_override("separation", 6)
+			row.add_theme_constant_override("separation", 8)
 			row.mouse_filter = Control.MOUSE_FILTER_PASS
-			var name_lbl: Label = _label("", 14)
-			name_lbl.custom_minimum_size = Vector2(130, 0)
-			name_lbl.clip_text = true
+			var name_lbl: Label = _label("", 15)
+			name_lbl.custom_minimum_size = Vector2(100, 0)
+			name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			name_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(name_lbl)
-			var pb: ProgressBar = ProgressBar.new()
-			pb.show_percentage = false
-			pb.max_value = 1.0
-			pb.step = 0.0
-			pb.custom_minimum_size = Vector2(100, 14)
-			pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			pb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			pb.mouse_filter = Control.MOUSE_FILTER_PASS
-			var bg: StyleBoxFlat = StyleBoxFlat.new()
-			bg.bg_color = Color(0.07, 0.05, 0.035)
-			bg.border_color = BRASS_DARK
-			bg.set_border_width_all(1)
-			bg.set_corner_radius_all(3)
-			var fill: StyleBoxFlat = StyleBoxFlat.new()
-			fill.bg_color = BAR_GOOD
-			fill.set_corner_radius_all(3)
-			pb.add_theme_stylebox_override("background", bg)
-			pb.add_theme_stylebox_override("fill", fill)
+			var pb: ProgressBar = _meter(BAR_GOOD)
 			row.add_child(pb)
-			var val: Label = _label("", 13, Color(0.88, 0.84, 0.74))
-			val.custom_minimum_size = Vector2(82, 0)
+			var val: Label = _label("", 14, TEXT_COLOR)
+			val.custom_minimum_size = Vector2(92, 0)
+			val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			val.mouse_filter = Control.MOUSE_FILTER_PASS
 			row.add_child(val)
 			row.set_meta("name", name_lbl)
 			row.set_meta("bar", pb)
 			row.set_meta("value", val)
-			row.set_meta("fill", fill)
+			row.set_meta("fill", pb.get_theme_stylebox("fill"))
 			return row
 		_: # "buttons"
 			var flow: HFlowContainer = HFlowContainer.new()
-			flow.add_theme_constant_override("h_separation", 4)
-			flow.add_theme_constant_override("v_separation", 4)
+			flow.add_theme_constant_override("h_separation", 6)
+			flow.add_theme_constant_override("v_separation", 6)
 			return flow
 
 
@@ -483,11 +582,12 @@ func _ui_bar(name: String, frac: float, color: Color, value_text: String, toolti
 	var row: Control = _ui_slot("bar")
 	(row.get_meta("name") as Label).text = name
 	(row.get_meta("bar") as ProgressBar).value = clampf(frac, 0.0, 1.0)
-	(row.get_meta("fill") as StyleBoxFlat).bg_color = color
+	(row.get_meta("fill") as StyleBoxFlat).bg_color = color.lerp(TEXT_COLOR, 0.12)
 	(row.get_meta("value") as Label).text = value_text
 	row.tooltip_text = tooltip
 	(row.get_meta("name") as Label).tooltip_text = tooltip
 	(row.get_meta("bar") as ProgressBar).tooltip_text = tooltip
+	(row.get_meta("value") as Label).tooltip_text = tooltip
 
 
 # specs: [{text, cb: Callable, disabled?, pressed?, tooltip?, color?}]
@@ -495,6 +595,8 @@ func _ui_buttons(specs: Array) -> void:
 	var box: Control = _ui_slot("buttons")
 	while box.get_child_count() < specs.size():
 		var nb: Button = _button("", 14)
+		nb.custom_minimum_size.y = 32
+		nb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nb.pressed.connect(func() -> void:
 			var cb: Variant = nb.get_meta("cb", null)
 			if cb is Callable:
@@ -511,14 +613,10 @@ func _ui_buttons(specs: Array) -> void:
 		b2.disabled = bool(s.get("disabled", false))
 		b2.tooltip_text = str(s.get("tooltip", ""))
 		b2.set_meta("cb", s.get("cb", null))
-		if bool(s.get("pressed", false)):
-			b2.add_theme_stylebox_override("normal", b2.get_theme_stylebox("pressed"))
-			b2.add_theme_color_override("font_color", Color(0.15, 0.08, 0.03))
-			b2.modulate = Color(1, 1, 1)
-		else:
-			b2.remove_theme_stylebox_override("normal")
-			b2.remove_theme_color_override("font_color")
-			b2.modulate = s.get("color", Color(1, 1, 1))
+		b2.toggle_mode = s.has("pressed")
+		if b2.toggle_mode:
+			b2.set_pressed_no_signal(bool(s["pressed"]))
+		b2.add_theme_color_override("font_color", s.get("color", TEXT_COLOR))
 
 
 # ---------------------------------------------------------------- goals (the game teaches itself)
@@ -526,11 +624,15 @@ func _ui_buttons(specs: Array) -> void:
 var _goals: Array = []
 var _goal_index: int = 0
 var _goal_panel: PanelContainer = null
+var _goal_step: Label = null
 var _goal_title: Label = null
+var _goal_scroll: ScrollContainer = null
 var _goal_text: Label = null
 var _goal_check: Label = null
 var _goal_progress: ProgressBar = null
 var _goal_show_btn: Button = null
+var _goal_fold_btn: Button = null
+var _goal_collapsed: bool = false
 
 
 func _build_goals(root: Control) -> void:
@@ -540,45 +642,56 @@ func _build_goals(root: Control) -> void:
 		if typeof(parsed) == TYPE_DICTIONARY:
 			_goals = (parsed as Dictionary).get("goals", [])
 	_goal_panel = _panel()
-	_goal_panel.position = Vector2(12, 92)
-	_goal_panel.custom_minimum_size = Vector2(300, 0)
+	_goal_panel.position = Vector2(TOP_BAR_MARGIN, SIDE_TOP)
+	_goal_panel.custom_minimum_size = Vector2(270, 0)
 	root.add_child(_goal_panel)
 	var col: VBoxContainer = VBoxContainer.new()
 	col.add_theme_constant_override("separation", 7)
 	_goal_panel.add_child(col)
-	var ribbon: PanelContainer = PanelContainer.new()
-	var rs: StyleBoxFlat = _style(OXBLOOD, GOLD, 1, 3, 0)
-	rs.content_margin_top = 3
-	rs.content_margin_bottom = 3
-	ribbon.add_theme_stylebox_override("panel", rs)
-	col.add_child(ribbon)
-	_goal_title = _title("", 14, Color(1.0, 0.9, 0.7))
-	_goal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var head: HBoxContainer = HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	col.add_child(head)
+	_goal_step = _label("", 14, GOLD)
+	head.add_child(_goal_step)
+	head.add_child(_section_rule())
+	_goal_fold_btn = _button("−", 16)
+	_goal_fold_btn.custom_minimum_size = Vector2(32, 32)
+	_goal_fold_btn.pressed.connect(func() -> void:
+		_goal_collapsed = not _goal_collapsed
+		_refresh_goals())
+	head.add_child(_goal_fold_btn)
+	_goal_title = _title("", 21, TEXT_COLOR)
 	_goal_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_goal_title.custom_minimum_size = Vector2(270, 0)
-	ribbon.add_child(_goal_title)
-	_goal_text = _label("", 14)
+	col.add_child(_goal_title)
+	_goal_scroll = ScrollContainer.new()
+	_goal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(_goal_scroll)
+	_goal_text = _label("", 15)
 	_goal_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_goal_text.custom_minimum_size = Vector2(284, 0)
-	col.add_child(_goal_text)
+	_goal_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_goal_scroll.add_child(_goal_text)
 	_goal_check = _label("", 14, GOLD)
+	_goal_check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_goal_check)
-	_goal_progress = ProgressBar.new()
-	_goal_progress.custom_minimum_size = Vector2(0, 8)
-	_goal_progress.show_percentage = false
-	var bg: StyleBoxFlat = StyleBoxFlat.new()
-	bg.bg_color = Color(0.07, 0.05, 0.035)
-	bg.set_corner_radius_all(3)
-	var fill: StyleBoxFlat = StyleBoxFlat.new()
-	fill.bg_color = GOLD
-	fill.set_corner_radius_all(3)
-	_goal_progress.add_theme_stylebox_override("background", bg)
-	_goal_progress.add_theme_stylebox_override("fill", fill)
+	_goal_progress = _meter(BAR_GOOD)
 	col.add_child(_goal_progress)
-	_goal_show_btn = _button("ПОКАЗАТЬ ГДЕ", 15)
+	_goal_show_btn = _button("", 15)
+	_goal_show_btn.custom_minimum_size.y = 34
 	_goal_show_btn.pressed.connect(_on_goal_show)
 	col.add_child(_goal_show_btn)
+	_goal_panel.minimum_size_changed.connect(_fit_goal_panel)
+	_goal_text.minimum_size_changed.connect(_fit_goal_panel)
+	root.resized.connect(_fit_goal_panel)
 	_goal_panel.visible = false
+
+
+func _fit_goal_panel() -> void:
+	# Only the explanation scrolls. Progress and the action stay reachable.
+	if not _goal_collapsed:
+		var fixed_height: float = _goal_panel.get_combined_minimum_size().y - _goal_scroll.get_combined_minimum_size().y
+		var room: float = get_viewport().get_visible_rect().size.y - SIDE_TOP - _build_bar.get_combined_minimum_size().y - 2 * TOP_BAR_MARGIN - fixed_height
+		_goal_scroll.custom_minimum_size.y = minf(_goal_text.get_combined_minimum_size().y, maxf(32.0, room))
+	_goal_panel.reset_size()
 
 
 # Returns [current, target] for the goal's condition.
@@ -601,7 +714,7 @@ func _goal_progress_of(goal: Dictionary) -> Array:
 				if int(b2["owner"]) == pid and (_data.building_def(str(b2["type"])).get("sells", []) as Array).has(str(c.get("good", ""))):
 					current += float(b2.get("sold_total", 0))
 		"net_income":
-			current = float(int(me.get("income_min", 0)) - int(me.get("upkeep_min", 0)) - int(me.get("wages_min", 0)))
+			current = float(int(me.get("income_min", 0)) + int(me.get("laundered_min", 0)) - int(me.get("upkeep_min", 0)) - int(me.get("wages_min", 0)))
 		"influence":
 			for d_var in snap.get("districts", []):
 				current = maxf(current, float((d_var as Dictionary).get("my_influence", 0.0)))
@@ -622,26 +735,63 @@ func _goal_progress_of(goal: Dictionary) -> Array:
 	return [current, target]
 
 
+func _goal_metric(goal: Dictionary) -> String:
+	var condition: Dictionary = goal.get("condition", {})
+	match str(condition.get("type", "")):
+		"build":
+			return str(_data.building_def(str(condition["building"])).get("name", "Построено"))
+		"sold":
+			return "Продано · " + _good_name(str(condition["good"])).to_lower()
+		"net_income":
+			return "Прибыль, $/мин"
+		"influence":
+			return "Влияние, %"
+		"tier_growth":
+			return "Повышений уровня"
+		"dirty":
+			return "Грязные деньги, $"
+		"laundered_min":
+			return "Отмыто, $/мин"
+		"money":
+			return "Чистые деньги, $"
+	var check: String = str(goal.get("check", "Прогресс"))
+	return check.left(1).to_upper() + check.substr(1)
+
+
 func _refresh_goals() -> void:
 	while _goal_index < _goals.size():
 		var p: Array = _goal_progress_of(_goals[_goal_index])
 		if float(p[0]) < float(p[1]):
 			break
-		_push_message("Задача выполнена: " + str((_goals[_goal_index] as Dictionary).get("title", "")), Color(0.6, 1.0, 0.5))
+		_push_message("Задача выполнена: " + str((_goals[_goal_index] as Dictionary).get("title", "")), BAR_GOOD)
 		_goal_index += 1
 	_goal_panel.visible = _in_game() and _goal_index < _goals.size() and not _menu_panel.visible
 	if not _goal_panel.visible:
 		return
 	var goal: Dictionary = _goals[_goal_index]
 	var prog: Array = _goal_progress_of(goal)
-	_goal_title.text = "ЗАДАЧА %d/%d · %s" % [_goal_index + 1, _goals.size(), str(goal.get("title", "")).to_upper()]
+	_goal_step.text = "ЗАДАЧА   %d / %d" % [_goal_index + 1, _goals.size()]
+	_goal_title.text = str(goal.get("title", ""))
+	if _goal_text.text != str(goal.get("text", "")):
+		_goal_scroll.scroll_vertical = 0
 	_goal_text.text = str(goal.get("text", ""))
-	var check: String = str(goal.get("check", ""))
-	_goal_check.visible = check != ""
-	_goal_check.text = "☐ %s: %d/%d" % [check, roundi(minf(float(prog[0]), float(prog[1]))), roundi(float(prog[1]))]
+	_goal_scroll.visible = not _goal_collapsed
+	_goal_progress.visible = not _goal_collapsed
+	_goal_fold_btn.text = "+" if _goal_collapsed else "−"
+	_goal_fold_btn.tooltip_text = "Развернуть задачу" if _goal_collapsed else "Свернуть задачу"
+	_goal_check.visible = not _goal_collapsed
+	_goal_check.text = "%s     %s / %s" % [_goal_metric(goal), _fmt_money(floori(float(prog[0]))), _fmt_money(roundi(float(prog[1])))]
 	_goal_progress.max_value = maxf(1.0, float(prog[1]))
 	_goal_progress.value = clampf(float(prog[0]), 0.0, float(prog[1]))
-	_goal_show_btn.visible = goal.has("focus") or goal.has("select") or goal.has("open") or goal.has("under")
+	_goal_show_btn.visible = not _goal_collapsed and (goal.has("focus") or goal.has("select") or goal.has("open") or goal.has("under"))
+	if goal.has("under"):
+		_goal_show_btn.text = "Выбрать инструмент под землёй"
+	elif goal.has("open"):
+		_goal_show_btn.text = "Открыть лавку"
+	elif goal.has("select"):
+		_goal_show_btn.text = "Найти участок"
+	else:
+		_goal_show_btn.text = "Показать район"
 
 
 func _my_hq_tile() -> Vector2i:
@@ -665,7 +815,9 @@ func _on_goal_show() -> void:
 		_view.call("set_mode", "dig" if tool == "dig" else "build", "" if tool == "dig" else tool)
 		return
 	_view.call("set_underground", false)
-	if goal.has("open") and _focus_own(goal["open"]):
+	if goal.has("open"):
+		if not _focus_own(goal["open"]):
+			_push_message("Сначала откройте бакалею, закусочную или табачную лавку.", GOLD, true)
 		return
 	if goal.has("select"):
 		var site: Dictionary = _view.call("find_site", str(goal["select"]), hq)
@@ -709,66 +861,113 @@ func _focus_own(types: Array) -> bool:
 
 # ---------------------------------------------------------------- top bar, banner, compass
 
+func _metric(caption: String, color: Color, min_width: int) -> Label:
+	var col: VBoxContainer = VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", -3)
+	col.custom_minimum_size.x = min_width
+	_top_bar.add_child(col)
+	col.add_child(_label(caption, 13, MUTED))
+	var value: Label = _label("—", 18, color)
+	value.mouse_filter = Control.MOUSE_FILTER_PASS
+	col.add_child(value)
+	return value
+
+
 func _build_top_bar(root: Control) -> void:
+	var strip: PanelContainer = _panel(0.98)
+	var sb: StyleBoxFlat = _style(Color(INK, 0.98), BRASS, 0, 0, 4)
+	sb.border_width_bottom = 2
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	strip.add_theme_stylebox_override("panel", sb)
+	strip.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	strip.custom_minimum_size.y = 66
+	root.add_child(strip)
 	_top_bar = HBoxContainer.new()
-	_top_bar.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_top_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_top_bar.position.y = 8
-	_top_bar.add_theme_constant_override("separation", 10)
-	root.add_child(_top_bar)
-	# Money
-	var money: Array = _plaque(_badge("coin"))
-	_top_bar.add_child(money[0])
-	_money_lbl = _title("$ —", 24, Color(0.97, 0.9, 0.7))
-	_money_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-	_money_lbl.tooltip_text = "Чистые деньги: на них строят, покупают грузовики и платят зарплаты."
-	(money[1] as VBoxContainer).add_child(_money_lbl)
-	_flow_lbl = _label("", 13, MUTED)
-	_flow_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-	(money[1] as VBoxContainer).add_child(_flow_lbl)
-	_dirty_lbl = _label("", 13, DIRTY_COLOR)
-	_dirty_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-	(money[1] as VBoxContainer).add_child(_dirty_lbl)
-	# Trucks
-	var truck_badge: Badge = _badge("icon")
-	truck_badge.tex = _icons.icon("truck")
-	var trucks: Array = _plaque(truck_badge)
-	_top_bar.add_child(trucks[0])
-	_trucks_lbl = _label("Грузовики —", 17, TEXT_COLOR)
-	_trucks_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-	(trucks[1] as VBoxContainer).add_child(_trucks_lbl)
-	_truck_btn = _button("+ Грузовик", 13)
+	_top_bar.add_theme_constant_override("separation", 9)
+	strip.add_child(_top_bar)
+	_money_lbl = _metric("Капитал", GOLD, 76)
+	_flow_lbl = _metric("За минуту", BAR_GOOD, 66)
+	_dirty_lbl = _metric("Грязные", DIRTY_COLOR, 66)
+	_dirty_column = _dirty_lbl.get_parent()
+	_top_bar.add_child(VSeparator.new())
+	_truck_icon = TextureRect.new()
+	_truck_icon.texture = _icons.icon("truck")
+	_truck_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_truck_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_truck_icon.custom_minimum_size.x = 36
+	_top_bar.add_child(_truck_icon)
+	_trucks_lbl = _metric("Грузовики", TEXT_COLOR, 45)
+	_truck_btn = _button("", 15)
 	_truck_btn.pressed.connect(func() -> void: _submit("buy_truck", {}))
-	(trucks[1] as VBoxContainer).add_child(_truck_btn)
-	# Clock
-	_clock_badge = _badge("clock")
-	var clock: Array = _plaque(_clock_badge)
-	_top_bar.add_child(clock[0])
-	_clock_lbl = _label("День 1 · 08:00", 17, TEXT_COLOR)
-	_clock_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-	(clock[1] as VBoxContainer).add_child(_clock_lbl)
+	_top_bar.add_child(_truck_btn)
+	_space(_top_bar)
+	_clock_lbl = _metric("", TEXT_COLOR, 68)
+	_day_lbl = _clock_lbl.get_parent().get_child(0)
 	_speed_box = HBoxContainer.new()
 	_speed_box.add_theme_constant_override("separation", 3)
-	(clock[1] as VBoxContainer).add_child(_speed_box)
-	# Layer and menu
-	var right: VBoxContainer = VBoxContainer.new()
-	right.add_theme_constant_override("separation", 4)
-	_top_bar.add_child(right)
-	_under_btn = _button("⇩ ПОДПОЛЬЕ", 15)
-	_under_btn.tooltip_text = "Tab: спуститься под землю — туннели, цеха и бары. Видите только вы."
-	_under_btn.pressed.connect(func() -> void: _view.call("set_underground", not bool(_view.get("underground"))))
-	right.add_child(_under_btn)
-	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	right.add_child(row)
-	_heat_btn = _button("ЖАР", 13)
+	_top_bar.add_child(_speed_box)
+	_space(_top_bar)
+	_heat_btn = _button("Жар  H")
 	_heat_btn.toggle_mode = true
-	_heat_btn.tooltip_text = "H: красным — где полиция о вас знает. Видите только вы."
-	_heat_btn.toggled.connect(func(on: bool) -> void: _view.call("set_underworld", on))
-	row.add_child(_heat_btn)
-	var menu_btn: Button = _button("⚙ МЕНЮ", 13)
-	menu_btn.pressed.connect(func() -> void: _show_menu(not _menu_panel.visible))
-	row.add_child(menu_btn)
+	_heat_btn.tooltip_text = "H   Внимание полиции по районам. Карту видите только вы."
+	_heat_btn.toggled.connect(func(on: bool) -> void:
+		_view.call("set_underworld", on)
+		_refresh_banner(true)
+		_refresh_info())
+	_top_bar.add_child(_heat_btn)
+	_under_btn = _button("Подполье  Tab")
+	_under_btn.tooltip_text = "Tab   Перейти между улицами и сетью туннелей."
+	_under_btn.pressed.connect(func() -> void: _view.call("set_underground", not _is_under()))
+	_top_bar.add_child(_under_btn)
+	_journal_btn = _button("Журнал  J")
+	_journal_btn.tooltip_text = "J   Журнал событий"
+	_journal_btn.pressed.connect(_toggle_journal.bind(true))
+	_top_bar.add_child(_journal_btn)
+	var menu_btn: Button = _button("Меню")
+	menu_btn.tooltip_text = "Esc   Меню и настройки"
+	menu_btn.pressed.connect(_show_menu.bind(true))
+	_top_bar.add_child(menu_btn)
+	for child in _top_bar.get_children():
+		if child is Button or child == _speed_box:
+			child.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			child.custom_minimum_size.y = 36
+	_case_btn = _button("", 16)
+	_case_btn.add_theme_stylebox_override("normal", _style(OXBLOOD, HEAT_COLOR, 1, 3, 4))
+	_case_btn.tooltip_text = "Перейти к зданию и открыть дело"
+	_case_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_case_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_case_btn.pressed.connect(_focus_case)
+	_case_btn.visible = false
+	_notices.add_child(_case_btn)
+
+
+func _focus_case() -> void:
+	_select_building(_view.call("building_by_id", _case_target))
+	_info_scroll.scroll_vertical = 0
+
+
+func _refresh_cases(cases: Array) -> void:
+	var worst: int = 0
+	var seconds: int = 0
+	for entry in cases:
+		var stage: int = int(entry.get("stage", 0))
+		var timer: int = int(entry.get("timer", 0))
+		if stage > worst or (stage == worst and timer < seconds):
+			worst = stage
+			seconds = timer
+			_case_target = int(entry.get("target", -1))
+	_heat_btn.text = "Жар  H" if worst == 0 else "Жар !  H"
+	_heat_btn.add_theme_color_override("font_color", TEXT_COLOR if worst == 0 else HEAT_COLOR)
+	_case_btn.visible = worst >= 2 and _case_target >= 0
+	if _case_btn.visible:
+		var target: Dictionary = _view.call("building_by_id", _case_target)
+		var def: Dictionary = _data.building_def(target.get("type", ""))
+		var place: String = def.get("name", "")
+		_case_btn.text = "%s   ·   %s   ·   %d с    →" % [CASE_NAMES[mini(worst, 3)], place, seconds]
 
 
 func _rebuild_speed_buttons(speeds: Array) -> void:
@@ -777,14 +976,19 @@ func _rebuild_speed_buttons(speeds: Array) -> void:
 	for c in _speed_box.get_children():
 		c.queue_free()
 	_speed_buttons.clear()
-	var pause_btn: Button = _button("❚❚", 13)
+	var pause_btn: Button = _button("II", 16)
+	pause_btn.custom_minimum_size.x = 34
+	pause_btn.toggle_mode = true
 	pause_btn.tooltip_text = "Пауза (Пробел)"
 	pause_btn.pressed.connect(func() -> void: _net.call("request_toggle_pause"))
 	_speed_box.add_child(pause_btn)
 	_speed_buttons[0] = pause_btn
 	for s_var in speeds:
 		var s: int = int(s_var)
-		var b: Button = _button("%dx" % s, 13)
+		var b: Button = _button("%d×" % s, 15)
+		b.toggle_mode = true
+		b.custom_minimum_size.x = 34
+		b.tooltip_text = "Скорость игры ×%d" % s
 		b.pressed.connect(func() -> void: _net.call("request_set_speed", s))
 		_speed_box.add_child(b)
 		_speed_buttons[s] = b
@@ -792,93 +996,93 @@ func _rebuild_speed_buttons(speeds: Array) -> void:
 
 # Banner with the district under the camera and how well its needs are met.
 func _build_banner(root: Control) -> void:
-	_banner = PanelContainer.new()
-	var sb: StyleBoxFlat = _style(Color(0.1, 0.07, 0.05, 0.88), BRASS, 2, 14, 4)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 2
-	sb.content_margin_bottom = 4
-	_banner.add_theme_stylebox_override("panel", sb)
-	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_banner.position.y = 98
-	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner = _panel()
+	_banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root.add_child(_banner)
 	var col: VBoxContainer = VBoxContainer.new()
 	col.add_theme_constant_override("separation", 0)
-	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	_banner.add_child(col)
-	_banner_title = _title("", 20, GOLD)
+	_banner_title = _title("", 18, GOLD)
 	_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_banner_title)
-	_banner_chips = HBoxContainer.new()
-	_banner_chips.add_theme_constant_override("separation", 12)
-	_banner_chips.alignment = BoxContainer.ALIGNMENT_CENTER
+	_banner_chips = HFlowContainer.new()
+	_banner_chips.add_theme_constant_override("h_separation", 12)
+	_banner_chips.add_theme_constant_override("v_separation", 0)
+	_banner_chips.alignment = FlowContainer.ALIGNMENT_CENTER
 	col.add_child(_banner_chips)
 	_banner.visible = false
 
 
-func _refresh_banner() -> void:
+func _refresh_banner(force: bool = false) -> void:
 	var rig: Node3D = get_node_or_null("../CameraRig") as Node3D
 	var map: Object = _view.get("map")
 	if rig == null or map == null or not _in_game() or _menu_panel.visible:
 		_banner.visible = false
+		_view.call("hide_district_label", -1)
 		return
 	var tile: Vector2i = _view.call("world_to_tile", rig.global_position)
 	var di: int = int(map.call("district_at", tile)) if map.call("in_bounds", tile) else -1
+	if not force and di == _banner_district:
+		return
+	_banner_district = di
 	_banner.visible = di >= 0
+	_view.call("hide_district_label", di)
 	if di < 0:
 		return
 	var d: Dictionary = _view.call("district_info", di)
 	var under: bool = bool(_view.get("underground"))
-	_banner_title.text = ("ПОД ЗЕМЛЁЙ · " if under else "") + str((map.get("district_names") as Array)[di]).to_upper() + "  ·  " + _tier_name(int(d.get("tier", 0))).to_upper()
-	var chips: Array = []
-	if under:
-		chips.append(["жар", float(d.get("my_heat", 0.0)) / 100.0, HEAT_COLOR, "%d" % roundi(float(d.get("my_heat", 0.0)))])
+	var district_name: String = str((map.get("district_names") as Array)[di])
+	_banner_title.text = district_name + "   ·   " + ("Подполье" if under else _tier_name(int(d.get("tier", 0))))
+	var chips: PackedStringArray = []
+	var colors: Array[Color] = []
+	if under or bool(_view.get("underworld")):
+		var heat: int = roundi(float(d.get("my_heat", 0.0)))
+		var stage: int = int((d.get("my_case", {}) as Dictionary).get("stage", 0))
+		chips.append("Жар %d   ·   %s" % [heat, CASE_NAMES[stage] if stage > 0 else "Тихо"])
+		colors.append(HEAT_COLOR if stage > 0 else MUTED)
 	else:
 		var sat: Dictionary = d.get("satisfaction", {})
 		for g in d.get("basic", []):
-			chips.append([_good_name(str(g)).to_lower(), float(sat.get(g, 0.0)), _good_color(str(g)), "%d%%" % roundi(float(sat.get(g, 0.0)) * 100.0)])
-		for g2 in d.get("luxury", []):
-			chips.append([_good_name(str(g2)).to_lower() + " ✦", float(sat.get(g2, 0.0)), _good_color(str(g2)), "%d%%" % roundi(float(sat.get(g2, 0.0)) * 100.0)])
+			var share: float = float(sat.get(g, 0.0))
+			chips.append("%s %d%%" % [_good_name(str(g)), roundi(share * 100.0)])
+			colors.append(_need_color(share))
+		for g in d.get("luxury", []):
+			chips.append("%s %d%%" % [_good_name(str(g)), roundi(float(sat.get(g, 0.0)) * 100.0)])
+			colors.append(DIRTY_COLOR)
 	while _banner_chips.get_child_count() < chips.size():
-		_banner_chips.add_child(_label("", 14, TEXT_COLOR))
+		_banner_chips.add_child(_label("", 14))
 	for i in range(_banner_chips.get_child_count()):
-		var lbl: Label = _banner_chips.get_child(i) as Label
+		var lbl: Label = _banner_chips.get_child(i)
 		lbl.visible = i < chips.size()
 		if lbl.visible:
-			var ch: Array = chips[i]
-			lbl.text = "● %s %s" % [str(ch[0]), str(ch[3])]
-			lbl.add_theme_color_override("font_color", (ch[2] as Color).lerp(TEXT_COLOR, 0.35) if float(ch[1]) >= 0.4 else BAR_BAD)
+			lbl.text = chips[i]
+			lbl.add_theme_color_override("font_color", colors[i])
 
 
 func _build_compass(root: Control) -> void:
-	var holder: Control = Control.new()
+	var holder: VBoxContainer = VBoxContainer.new()
 	holder.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	holder.offset_left = -150
-	holder.offset_top = -136
-	holder.offset_right = -20
-	holder.offset_bottom = -16
+	holder.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	holder.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	holder.offset_right = -TOP_BAR_MARGIN - MINIMAP_PX - 28
+	holder.offset_bottom = -TOP_BAR_MARGIN
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_theme_constant_override("separation", 4)
 	root.add_child(holder)
 	var c: Compass = Compass.new()
-	c.font = _font_title
-	c.position = Vector2(0, 4)
-	c.size = Vector2(104, 104)
+	c.font = _font_body
+	c.custom_minimum_size = Vector2(54, 54)
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(c)
 	_compass = c
-	var plus: Button = _button("+", 16)
-	plus.position = Vector2(100, 0)
-	plus.size = Vector2(30, 30)
+	var plus: Button = _button("+", 18)
 	plus.tooltip_text = "Приблизить (колесо мыши)"
-	plus.pressed.connect(func() -> void: _zoom(1.0 / 1.35))
+	plus.pressed.connect(_zoom.bind(1.0 / 1.35))
 	holder.add_child(plus)
-	var minus: Button = _button("−", 16)
-	minus.position = Vector2(100, 82)
-	minus.size = Vector2(30, 30)
-	minus.tooltip_text = "Отдалить"
-	minus.pressed.connect(func() -> void: _zoom(1.35))
+	var minus: Button = _button("−", 18)
+	minus.tooltip_text = "Отдалить (колесо мыши)"
+	minus.pressed.connect(_zoom.bind(1.35))
 	holder.add_child(minus)
 
 
@@ -892,26 +1096,26 @@ func _zoom(k: float) -> void:
 
 func _build_build_bar(root: Control) -> void:
 	_build_bar = _panel()
-	_build_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_build_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_build_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_build_bar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_build_bar.offset_top = -10
-	_build_bar.offset_bottom = -10
+	_build_bar.offset_left = TOP_BAR_MARGIN
+	_build_bar.offset_bottom = -TOP_BAR_MARGIN
 	root.add_child(_build_bar)
 	var col: VBoxContainer = VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
+	col.add_theme_constant_override("separation", 7)
+	col.custom_minimum_size.x = 496
 	_build_bar.add_child(col)
-	_hint_lbl = _label("", 13, MUTED)
-	_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(_hint_lbl)
 	_tab_row = HBoxContainer.new()
-	_tab_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_tab_row.add_theme_constant_override("separation", 4)
+	_tab_row.add_theme_constant_override("separation", 5)
 	col.add_child(_tab_row)
 	_card_row = HBoxContainer.new()
-	_card_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_card_row.add_theme_constant_override("separation", 6)
 	col.add_child(_card_row)
+	_hint_lbl = _label("", 15, TEXT_COLOR)
+	_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint_lbl.visible = false
+	col.add_child(_hint_lbl)
 	_rebuild_build_bar()
 
 
@@ -932,80 +1136,89 @@ func _tab_of(key: String) -> String:
 
 
 func _rebuild_build_bar() -> void:
-	for c in _tab_row.get_children():
-		c.queue_free()
-	for c2 in _card_row.get_children():
-		c2.queue_free()
+	for row in [_tab_row, _card_row]:
+		for child in row.get_children():
+			row.remove_child(child)
+			child.queue_free()
 	_cards.clear()
-	var tabs: Array[Dictionary] = _current_tabs()
-	var valid: bool = false
-	for t in tabs:
-		valid = valid or str(t["id"]) == _tab
-	if not valid:
-		_tab = str(tabs[0]["id"])
-	for t2 in tabs:
-		var id: String = str(t2["id"])
-		var tb: Button = _button(str(t2["title"]), 14)
-		tb.toggle_mode = true
-		tb.button_pressed = id == _tab
-		tb.custom_minimum_size = Vector2(130, 0)
-		tb.pressed.connect(func() -> void:
-			_tab = id
-			_rebuild_build_bar())
-		_tab_row.add_child(tb)
+	for tab in _current_tabs():
+		var id: String = tab["id"]
+		var button: Button = _button(str(tab["title"]).capitalize(), 15)
+		button.toggle_mode = true
+		button.button_pressed = id == _tab
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_choose_tab.bind(id))
+		_tab_row.add_child(button)
+	_space(_tab_row)
+	var demolish: Button = _button("Сжечь   X" if _is_under() else "Снести   X")
+	demolish.tooltip_text = "Сжечь помещение со всем товаром" if _is_under() else "Снести своё здание и вернуть часть цены"
+	demolish.add_theme_color_override("font_color", BAR_BAD)
+	var danger: StyleBoxFlat = demolish.get_theme_stylebox("normal").duplicate()
+	danger.bg_color = Color("#382527")
+	danger.border_color = Color("#9c6259")
+	demolish.add_theme_stylebox_override("normal", danger)
+	demolish.toggle_mode = true
+	demolish.pressed.connect(_toggle_demolish)
+	_tab_row.add_child(demolish)
+	_cards["_demolish"] = demolish
 	var order: Array[String] = _current_order()
 	for i in range(order.size()):
-		var key: String = order[i]
-		if _tab_of(key) == _tab:
-			_card_row.add_child(_make_card(key, i))
-	var under: bool = _is_under()
-	var demolish: Button = _make_card_frame("X", "Сжечь" if under else "Снести", "", null)
-	demolish.tooltip_text = "Сжечь подпольное помещение со всем товаром" if under else "Снести своё здание (вернётся часть цены)"
-	demolish.add_theme_stylebox_override("normal", _style(Color(0.32, 0.09, 0.07), Color(0.7, 0.3, 0.2), 2, 6, 2))
-	demolish.toggle_mode = true
-	demolish.pressed.connect(func() -> void: _view.call("set_mode", "select" if _view.get("mode") == "demolish" else "demolish", ""))
-	(demolish.get_meta("icon") as TextureRect).visible = false
-	(demolish.get_meta("name_lbl") as Label).add_theme_font_size_override("font_size", 16)
-	_card_row.add_child(demolish)
-	_cards["_demolish"] = demolish
+		if _tab_of(order[i]) == _tab:
+			_card_row.add_child(_make_card(order[i], i))
 	_refresh_cards()
 
 
-func _make_card_frame(hotkey: String, name: String, price: String, tex: Texture2D) -> Button:
-	var b: Button = Button.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(98, 120)
+func _choose_tab(id: String) -> void:
+	if _tab != id:
+		_view.call("set_mode", "select", "")
+		_tab = id
+	_rebuild_build_bar()
+
+
+func _toggle_demolish() -> void:
+	_view.call("set_mode", "select" if _view.get("mode") == "demolish" else "demolish", "")
+
+
+func _make_card_frame(hotkey: String, caption: String, price: String, tex: Texture2D) -> Button:
+	var button: Button = BuildCard.new()
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.custom_minimum_size = Vector2(99, 93)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var pressed: StyleBoxFlat = _style(Color("#30524e"), GOLD, 2, 3, 0)
+	pressed.border_width_bottom = 4
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("hover_pressed", pressed)
 	var col: VBoxContainer = VBoxContainer.new()
 	col.set_anchors_preset(Control.PRESET_FULL_RECT)
-	col.add_theme_constant_override("separation", 0)
+	col.add_theme_constant_override("separation", -3)
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(col)
+	button.add_child(col)
 	var icon: TextureRect = TextureRect.new()
 	icon.texture = tex
-	icon.custom_minimum_size = Vector2(70, 64)
+	icon.custom_minimum_size = Vector2(50, 46)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(icon)
-	var n: Label = _label(name, 13, TEXT_COLOR)
-	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	n.custom_minimum_size = Vector2(92, 0)
-	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(n)
-	var p: Label = _label(price, 13, GOLD)
-	p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(p)
-	var hk: Label = _label(hotkey, 12, GOLD)
-	hk.position = Vector2(7, 3)
-	hk.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(hk)
-	b.set_meta("name_lbl", n)
-	b.set_meta("price_lbl", p)
-	b.set_meta("icon", icon)
-	return b
+	var name_lbl: Label = _label(caption, 16)
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(name_lbl)
+	var amount: Label = _label(price, 15, GOLD)
+	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(amount)
+	var key_label: Label = _label(hotkey, 14, GOLD)
+	key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key_label.custom_minimum_size.x = 19
+	var cap: StyleBoxFlat = _style(INK, BRASS_DARK, 1, 3, 0)
+	cap.set_content_margin_all(0)
+	key_label.add_theme_stylebox_override("normal", cap)
+	key_label.position = Vector2(6, 5)
+	button.add_child(key_label)
+	button.set_meta("price_lbl", amount)
+	button.set_meta("icon", icon)
+	return button
 
 
 func _make_card(key: String, index: int) -> Button:
@@ -1049,20 +1262,23 @@ func _refresh_cards() -> void:
 			continue
 		var need: int = _data.unlock_tier(key)
 		var locked: bool = need > unlocked
-		b.modulate = Color(0.55, 0.5, 0.45) if locked else Color(1, 1, 1)
+		b.disabled = locked
+		(b.get_meta("icon") as TextureRect).modulate = Color(1, 1, 1, 0.45 if locked else 1.0)
 		var p: Label = b.get_meta("price_lbl")
 		if locked:
-			p.text = "🔒 " + _tier_name(need - 1)
-			p.add_theme_color_override("font_color", BAR_BAD)
+			p.text = "Нужны " + _tier_name(need - 1).to_lower()
+			p.add_theme_font_size_override("font_size", 13)
+			p.add_theme_color_override("font_color", MUTED)
 		else:
+			p.add_theme_font_size_override("font_size", 15)
 			p.text = "$%d" % roundi(float(_data.building_def(key).get("cost", 0)))
 			p.add_theme_color_override("font_color", DIRTY_COLOR if _data.is_basement(key) else GOLD)
 
 
 func _toggle_tool(key: String) -> void:
-	if not _cards.has(key):
-		_tab = _tab_of(key)
-		_rebuild_build_bar()
+	if key != "dig" and _data.unlock_tier(key) > int(_view.call("my_player").get("unlocked_tier", 1)):
+		_push_message("Нужна лавка в районе с жителями «%s»." % _tier_name(_data.unlock_tier(key) - 1), GOLD, true)
+		return
 	if key == "dig":
 		_view.call("set_mode", "select" if _view.get("mode") == "dig" else "dig", "")
 	elif _view.get("mode") == "build" and _view.get("build_type") == key:
@@ -1075,115 +1291,245 @@ func _build_info_panel(root: Control) -> void:
 	_info_panel = _panel()
 	_info_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_info_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_info_panel.offset_left = -380
-	_info_panel.offset_right = -12
-	_info_panel.offset_top = 92
+	_info_panel.custom_minimum_size = Vector2(320, 0)
+	_info_panel.offset_left = -TOP_BAR_MARGIN - 320
+	_info_panel.offset_right = -TOP_BAR_MARGIN
+	_info_panel.offset_top = SIDE_TOP
 	root.add_child(_info_panel)
 	var outer: VBoxContainer = VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 6)
+	outer.add_theme_constant_override("separation", 8)
 	_info_panel.add_child(outer)
-	_info_title = _title("", 22, GOLD)
-	outer.add_child(_info_title)
+	var heading: HBoxContainer = HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 8)
+	outer.add_child(heading)
+	_info_title = _title("", 20, GOLD)
+	_info_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_info_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	heading.add_child(_info_title)
+	var close: Button = _button("×", 18)
+	close.custom_minimum_size = Vector2(32, 32)
+	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	close.tooltip_text = "Закрыть сведения"
+	close.pressed.connect(func() -> void: _view.call("select_tile", Vector2i(-1, -1)))
+	heading.add_child(close)
 	_info_scroll = ScrollContainer.new()
 	_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	outer.add_child(_info_scroll)
 	_info_col = VBoxContainer.new()
-	_info_col.add_theme_constant_override("separation", 5)
+	_info_col.add_theme_constant_override("separation", 7)
 	_info_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_info_scroll.add_child(_info_col)
+	_info_panel.minimum_size_changed.connect(_info_panel.reset_size)
 	_info_panel.visible = false
 
 
 func _fit_info_panel() -> void:
 	var want: float = _info_col.get_combined_minimum_size().y
-	var room: float = get_viewport().get_visible_rect().size.y - 92.0 - 230.0
-	_info_scroll.custom_minimum_size = Vector2(340, minf(want, maxf(160.0, room)))
+	var fixed_height: float = _info_panel.get_combined_minimum_size().y - _info_scroll.get_combined_minimum_size().y
+	var bottom: float = get_viewport().get_visible_rect().size.y - MINIMAP_PX - 2 * TOP_BAR_MARGIN - 20.0
+	_info_scroll.custom_minimum_size.y = minf(want, maxf(64.0, bottom - SIDE_TOP - fixed_height))
 
 
-func _build_log(root: Control) -> void:
-	_log_box = VBoxContainer.new()
-	_log_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_log_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_log_box.offset_left = 14
-	_log_box.offset_top = -200
-	_log_box.offset_bottom = -200
-	_log_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_log_box)
-
-
-func _build_menu(root: Control) -> void:
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(center)
-	_menu_panel = _panel(0.97)
-	center.add_child(_menu_panel)
+func _build_journal(root: Control) -> void:
+	_journal_shade = ColorRect.new()
+	_journal_shade.color = Color("#06131592")
+	_journal_shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_journal_shade.mouse_force_pass_scroll_events = false
+	_journal_shade.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			_toggle_journal(false))
+	root.add_child(_journal_shade)
+	_journal_panel = _panel(1.0)
+	_journal_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_journal_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_journal_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_journal_shade.add_child(_journal_panel)
 	var col: VBoxContainer = VBoxContainer.new()
 	col.add_theme_constant_override("separation", 10)
-	col.custom_minimum_size = Vector2(380, 0)
-	_menu_panel.add_child(col)
-	var title: Label = _title("ФАСАД", 58, GOLD)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(title)
-	var sub: Label = _label("ГОРОД · СУХОЙ ЗАКОН · 1924", 15, MUTED)
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(sub)
-
-	_menu_game_box = VBoxContainer.new()
-	_menu_game_box.add_theme_constant_override("separation", 8)
-	col.add_child(_menu_game_box)
-	var resume: Button = _button("Продолжить", 17)
-	resume.pressed.connect(func() -> void: _show_menu(false))
-	_menu_game_box.add_child(resume)
-	_rematch_btn = _button("Новая партия", 17)
-	_rematch_btn.pressed.connect(func() -> void: _net.call("request_rematch"))
-	_menu_game_box.add_child(_rematch_btn)
-	var leave: Button = _button("Выйти в главное меню", 17)
-	leave.pressed.connect(func() -> void: _net.call("disconnect_peer"))
-	_menu_game_box.add_child(leave)
-
-	var solo: Button = _button("Одиночная игра", 19)
-	solo.pressed.connect(func() -> void: _net.call("start_solo"))
-	col.add_child(solo)
-	col.add_child(HSeparator.new())
-	var net_row: HBoxContainer = HBoxContainer.new()
-	col.add_child(net_row)
-	_ip_input = LineEdit.new()
-	_ip_input.text = "127.0.0.1"
-	_ip_input.custom_minimum_size = Vector2(180, 0)
-	net_row.add_child(_ip_input)
-	_port_input = LineEdit.new()
-	_port_input.text = "7777"
-	_port_input.custom_minimum_size = Vector2(80, 0)
-	net_row.add_child(_port_input)
-	var host: Button = _button("Создать сервер", 16)
-	host.pressed.connect(func() -> void: _net.call("start_server", _port(), false))
-	col.add_child(host)
-	var join: Button = _button("Подключиться", 16)
-	join.pressed.connect(func() -> void: _net.call("join_server", _ip_input.text.strip_edges(), _port()))
-	col.add_child(join)
-	_menu_status = _label("", 13, MUTED)
-	_menu_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(_menu_status)
-	var help: Label = _label("WASD / ПКМ — камера, колесо — зум, зажатое колесо — поворот\n1–0 — стройка, R — повернуть, X — снос, Esc — отмена\nTab — под землю и обратно, H — жар, Пробел — пауза", 13, MUTED)
-	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(help)
+	_journal_panel.add_child(col)
+	var head: HBoxContainer = HBoxContainer.new()
+	col.add_child(head)
+	head.add_child(_title("Журнал событий", 24))
+	_space(head)
+	var close: Button = _button("Закрыть   Esc")
+	close.pressed.connect(_toggle_journal.bind(false))
+	head.add_child(close)
+	_journal_scroll = ScrollContainer.new()
+	_journal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_journal_scroll.custom_minimum_size = Vector2(JOURNAL_WIDTH, 318)
+	col.add_child(_journal_scroll)
+	_journal_col = VBoxContainer.new()
+	_journal_col.add_theme_constant_override("separation", 8)
+	_journal_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_journal_scroll.add_child(_journal_col)
+	_journal_empty = _label("Событий пока нет", 17, MUTED)
+	_journal_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_journal_empty.custom_minimum_size.y = 280
+	_journal_col.add_child(_journal_empty)
+	_toggle_journal(false)
+	_toast_lbl = _label("", 16, TEXT_COLOR)
+	_toast_lbl.max_lines_visible = 3
+	_toast_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_lbl.add_theme_stylebox_override("normal", _style(INK, BRASS))
+	_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_lbl.visible = false
+	_notices.add_child(_toast_lbl)
 
 
-func _port() -> int:
-	return int(_port_input.text) if _port_input.text.is_valid_int() else 7777
+func _toggle_journal(on: bool) -> void:
+	var opened: bool = on and _in_game()
+	_journal_shade.visible = opened
+	_journal_panel.visible = opened
+	if opened:
+		_journal_unread = 0
+		_journal_alert = false
+		_journal_scroll.scroll_vertical = 0
+	_view.call("set_ui_blocked", opened or (_menu_panel != null and _menu_panel.visible))
+	_refresh_journal_btn()
+
+
+func _refresh_journal_btn() -> void:
+	var counter: String = str(_journal_unread) if _journal_unread < 100 else "99+"
+	_journal_btn.text = "Журнал  J" if _journal_unread == 0 else "Журнал  ·  " + counter
+	_journal_btn.add_theme_color_override("font_color", BAR_BAD if _journal_alert else TEXT_COLOR)
+
+
+# ---------------------------------------------------------------- minimap
+
+func _build_minimap(root: Control) -> void:
+	_minimap_panel = _panel(0.92)
+	_minimap_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_minimap_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_minimap_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_minimap_panel.offset_right = -TOP_BAR_MARGIN
+	_minimap_panel.offset_bottom = -TOP_BAR_MARGIN
+	root.add_child(_minimap_panel)
+	_minimap = Minimap.new()
+	_minimap.custom_minimum_size = Vector2(MINIMAP_PX, MINIMAP_PX)
+	_minimap.clip_contents = true
+	_minimap.mouse_default_cursor_shape = Control.CURSOR_CROSS
+	_minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_minimap.tooltip_text = "Миникарта: клик или протяжка — перенести камеру"
+	_minimap.picked.connect(func(t: Vector2) -> void: _view.call("focus_tile", Vector2i(roundi(t.x), roundi(t.y))))
+	_minimap_panel.add_child(_minimap)
+
+
+func _build_minimap_texture() -> void:
+	var map: Object = _view.get("map")
+	if map == null or int(map.get("width")) <= 0:
+		return
+	var w: int = int(map.get("width"))
+	var h: int = int(map.get("height"))
+	var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var land_a: Color = Color("#385150")
+	var land_b: Color = Color("#476059")
+	for y in range(h):
+		for x in range(w):
+			var t: Vector2i = Vector2i(x, y)
+			var col: Color
+			if bool(map.call("is_water", t)):
+				col = Color("#081f2b")
+			elif bool(map.call("is_road", t)):
+				col = Color("#919d8e") if not bool(map.call("is_bridge", t)) else Color(0.75, 0.62, 0.4)
+			else:
+				col = land_a if int(map.call("district_at", t)) % 2 == 0 else land_b
+			img.set_pixel(x, y, col)
+	_minimap.tex = ImageTexture.create_from_image(img)
+	_minimap.map_size = Vector2(w, h)
+	var consts: Dictionary = (_view.get_script() as GDScript).get_script_constant_map()
+	_owner_colors = consts.get("PLAYER_COLORS", [])
+	_minimap_built = true
+
+
+func _update_minimap() -> void:
+	if not _minimap_built:
+		_build_minimap_texture()
+		if not _minimap_built:
+			return
+	var pid: int = int(_view.get("local_player_id"))
+	_minimap.tunnels = _view.call("my_player").get("dug", []) if _is_under() else []
+	var dots: Array = []
+	for b_var in (_view.get("snapshot") as Dictionary).get("buildings", []):
+		var b: Dictionary = b_var
+		var mine: bool = int(b["owner"]) == pid
+		if _is_under():
+			if not mine or (not b.has("layer") and int(b.get("net", -1)) < 0):
+				continue
+		elif b.has("layer"):
+			continue
+		var r: Rect2i = _view.call("building_rect", b)
+		var col: Color = Color(0.95, 0.78, 0.3) if mine else Color(0.8, 0.8, 0.8)
+		if not mine and _owner_colors.size() > 0:
+			col = _owner_colors[int(b["owner"]) % _owner_colors.size()]
+		dots.append([Vector2(r.position) + Vector2(r.size) * 0.5, col, 2.6 if mine else 2.1, mine])
+	_minimap.dots = dots
+	_minimap.queue_redraw()
+
+
+func _apply_ui_scale(v: float) -> void:
+	_ui_scale = clampf(v, UI_SCALE_MIN, UI_SCALE_MAX)
+	get_window().content_scale_factor = _ui_scale # 2D only: the 3D city keeps full resolution
+	var cfg: ConfigFile = ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("ui", "scale", _ui_scale)
+	if cfg.save(SETTINGS_PATH) != OK:
+		_menu_panel.set_status("Не удалось сохранить масштаб. Он действует до выхода.")
+
+
+func _load_ui_scale() -> void:
+	var cfg: ConfigFile = ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		_ui_scale = clampf(float(cfg.get_value("ui", "scale", UI_SCALE_DEFAULT)), UI_SCALE_MIN, UI_SCALE_MAX)
+	get_window().content_scale_factor = _ui_scale
+
+
+func set_regions(view: Node, rhud: Node) -> void:
+	_region_view = view
+	_regions_hud = rhud
+	view.connect("snapshot_applied", _on_region_snapshot)
+
+
+func _regions_active() -> bool:
+	return _region_view != null and bool(_region_view.call("is_active"))
+
+
+# The first regions snapshot arrives after the session started: hand the screen to the regions HUD.
+func _on_region_snapshot() -> void:
+	if _menu_panel.visible:
+		return
+	if _game_ui.visible or not bool(_regions_hud.call("is_open")):
+		_game_ui.visible = false
+		_view.call("set_ui_blocked", true)
+		_regions_hud.call("set_open", true)
+		_region_view.call("set_ui_blocked", false)
 
 
 func _show_menu(show: bool) -> void:
 	var in_game: bool = _in_game()
-	_menu_panel.visible = show or not in_game
-	_menu_game_box.visible = in_game
-	_top_bar.visible = in_game
-	_build_bar.visible = in_game
-	_compass.get_parent().visible = in_game
-	if not in_game:
-		_info_panel.visible = false
-		_banner.visible = false
+	var opened: bool = show or not in_game
+	if opened:
+		_toggle_journal(false)
+		if in_game and _net.get("is_solo") and not _net.get("is_paused"):
+			_paused_by_menu = true
+			_net.call("request_toggle_pause")
+		_menu_panel.open(in_game)
+	else:
+		_menu_panel.hide()
+		if _paused_by_menu and _net.get("is_solo") and _net.get("is_paused"):
+			_net.call("request_toggle_pause")
+		_paused_by_menu = false
+		if not (_view.get("snapshot") as Dictionary).is_empty():
+			_refresh_goals()
+	var regions: bool = _regions_active()
+	_game_ui.visible = not opened and not regions
+	_view.call("set_ui_blocked", opened or regions)
+	if _region_view != null:
+		_region_view.call("set_ui_blocked", opened or not regions)
+		_regions_hud.call("set_open", not opened and regions)
+	if not opened and not regions:
+		_refresh_banner(true)
 
 
 func _in_game() -> bool:
@@ -1193,26 +1539,62 @@ func _in_game() -> bool:
 # ---------------------------------------------------------------- events
 
 func _on_connection_status(text: String, _connected: bool, _hosting: bool, _player_id: int) -> void:
-	_menu_status.text = text
-	_show_menu(not _in_game())
+	if _in_game():
+		_show_menu(false)
+		return
+	if not _menu_panel.visible or _menu_panel.in_session():
+		_reset_hud()
+		_show_menu(true)
+	_menu_panel.set_status(text)
+
+
+func _reset_hud() -> void:
+	_paused_by_menu = false
+	_last_event_seq = 0
+	_goal_index = 0
+	_goal_collapsed = false
+	_goal_panel.hide()
+	_banner_district = -1
+	_banner.hide()
+	_info_panel.hide()
+	_toast_ttl = 0
+	_toast_lbl.hide()
+	_case_btn.hide()
+	_heat_btn.set_pressed_no_signal(false)
+	_tab = "farm"
+	_rebuild_build_bar()
+	for child in _journal_col.get_children():
+		if child != _journal_empty:
+			_journal_col.remove_child(child)
+			child.queue_free()
+	_journal_empty.show()
+	_journal_unread = 0
+	_journal_alert = false
+	_toggle_journal(false)
 
 
 func _on_match_restarted() -> void:
-	_last_event_seq = 0
-	_goal_index = 0
+	_reset_hud()
 	_show_menu(false)
 	_push_message("Новая партия", GOLD)
 
 
-func _on_mode_changed(_mode: String, _type_id: String) -> void:
+func _on_mode_changed(mode: String, type_id: String) -> void:
+	if mode == "build" or mode == "dig":
+		var tab: String = _tab_of(type_id) if mode == "build" else "tunnel"
+		if tab != _tab:
+			_tab = tab
+			_rebuild_build_bar()
 	_refresh_cards()
 	_refresh_hint()
 
 
 func _on_layer_changed(under: bool) -> void:
 	_tab = "tunnel" if under else "farm"
-	_under_btn.text = "⇧ НАВЕРХ" if under else "⇩ ПОДПОЛЬЕ"
+	_under_btn.text = "На улицу  Tab" if under else "Подполье  Tab"
 	_heat_btn.visible = not under
+	_refresh_banner(true)
+	_update_minimap()
 	_rebuild_build_bar()
 	_refresh_hint()
 	_refresh_info()
@@ -1223,62 +1605,130 @@ func _submit(action: String, payload: Dictionary) -> void:
 		_net.call("submit_intent", action, payload)
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if not (event is InputEventKey) or not _in_game():
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo:
 		return
-	var key: InputEventKey = event
-	if not key.pressed or key.echo or get_viewport().gui_get_focus_owner() is LineEdit:
+	var key: Key = event.keycode
+	if _menu_panel.visible:
+		if key == KEY_ESCAPE:
+			_menu_panel.back()
+			get_viewport().set_input_as_handled()
 		return
-	var hot: int = HOTKEYS.find(key.keycode)
-	var order: Array[String] = _current_order()
-	if hot >= 0 and hot < order.size():
-		_toggle_tool(order[hot])
-		get_viewport().set_input_as_handled()
-	elif key.keycode == KEY_X:
-		_view.call("set_mode", "select" if _view.get("mode") == "demolish" else "demolish", "")
-	elif key.keycode == KEY_TAB:
+	if not _in_game():
+		return
+	if _regions_active():
+		if key == KEY_ESCAPE:
+			if bool(_regions_hud.call("close_overlays")):
+				get_viewport().set_input_as_handled()
+				return
+			if str(_region_view.get("mode")) in ["select", "found"] and (_region_view.get("selected_tile") as Vector2i).x < 0:
+				_show_menu(true)
+				get_viewport().set_input_as_handled()
+			return # RegionView cancels the tool, then the selection
+		if key == KEY_SPACE:
+			if bool((_region_view.get("snapshot") as Dictionary).get("time_control", false)):
+				_net.call("request_toggle_pause")
+			get_viewport().set_input_as_handled()
+		elif bool(_regions_hud.call("handle_key", key)):
+			get_viewport().set_input_as_handled()
+		return
+	if _journal_panel.visible:
+		if key == KEY_J or key == KEY_ESCAPE:
+			_toggle_journal(false)
+			get_viewport().set_input_as_handled()
+		return
+	if key == KEY_ESCAPE:
+		if _view.get("mode") != "select" or _info_panel.visible:
+			return # CityView cancels the active tool, then clears selection.
+		_show_menu(true)
+	elif key == KEY_X:
+		_toggle_demolish()
+	elif key == KEY_TAB:
 		_view.call("set_underground", not _is_under())
-		get_viewport().set_input_as_handled()
-	elif key.keycode == KEY_H and not _is_under():
+	elif key == KEY_H and not _is_under():
 		_heat_btn.button_pressed = not _heat_btn.button_pressed
-	elif key.keycode == KEY_SPACE:
-		_net.call("request_toggle_pause")
-		get_viewport().set_input_as_handled()
+	elif key == KEY_J:
+		_toggle_journal(true)
+	elif key == KEY_SPACE:
+		if bool((_view.get("snapshot") as Dictionary).get("time_control", false)):
+			_net.call("request_toggle_pause")
+	else:
+		var hot: int = HOTKEYS.find(key)
+		var order: Array[String] = _current_order()
+		if hot < 0 or hot >= order.size():
+			return
+		_toggle_tool(order[hot])
+	get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
-	for i in range(_messages.size() - 1, -1, -1):
-		var m: Dictionary = _messages[i]
-		m["ttl"] = float(m["ttl"]) - delta
-		var lbl: Label = m["label"]
-		lbl.modulate.a = clampf(float(m["ttl"]), 0.0, 1.0)
-		if float(m["ttl"]) <= 0.0:
-			lbl.queue_free()
-			_messages.remove_at(i)
-	if _view != null and (_view.get("mode") == "build" or _view.get("mode") == "dig"):
+	if _toast_ttl > 0.0:
+		_toast_ttl -= delta
+		_toast_lbl.modulate.a = clampf(_toast_ttl, 0.0, 1.0)
+		_toast_lbl.visible = _toast_ttl > 0.0 and _in_game() and not _menu_panel.visible
+	if _game_ui.visible and _view.get("mode") in ["build", "dig"]:
 		_refresh_hint()
-	if _info_panel != null and _info_panel.visible:
+	if _info_panel.visible and _game_ui.visible:
 		_fit_info_panel()
 	var rig: Node = get_node_or_null("../CameraRig")
 	if rig != null and _compass != null:
-		(_compass as Compass).yaw = float(rig.get("_yaw"))
+		_compass.yaw = float(rig.get("_yaw"))
 		_compass.queue_redraw()
-	if _banner != null and _view != null:
+	if _game_ui.visible:
 		_refresh_banner()
+	if _game_ui.visible and _minimap.tex != null and rig != null:
+		var cam: Camera3D = get_viewport().get_camera_3d()
+		if cam != null:
+			var tile_size: float = float(_view.get("TILE"))
+			_minimap.cam_tile = Vector2(rig.position.x, rig.position.z) / tile_size + _minimap.map_size * 0.5
+			_minimap.yaw = float(rig.get("_yaw"))
+			_minimap.update_camera(cam, float(_view.call("pick_y")), tile_size)
 
 
-func _push_message(text: String, color: Color = TEXT_COLOR) -> void:
-	var lbl: Label = _label(text, 15, color)
-	lbl.add_theme_constant_override("outline_size", 5)
-	lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_log_box.add_child(lbl)
-	_messages.append({"label": lbl, "ttl": MESSAGE_LIFETIME_SEC})
-	while _messages.size() > MAX_MESSAGES:
-		(_messages[0]["label"] as Label).queue_free()
-		_messages.remove_at(0)
+func _push_message(text: String, color: Color = TEXT_COLOR, urgent: bool = false, show_toast: bool = true) -> void:
+	_journal_empty.hide()
+	var row: PanelContainer = PanelContainer.new()
+	var sb: StyleBoxFlat = _style(Color("#162f33"), HEAT_COLOR if urgent else BRASS_DARK, 0, 1, 0)
+	sb.border_width_left = 3
+	row.add_theme_stylebox_override("panel", sb)
+	var line: HBoxContainer = HBoxContainer.new()
+	line.add_theme_constant_override("separation", 12)
+	row.add_child(line)
+	var stamp: Label = _label(_clock_lbl.text, 15, MUTED)
+	stamp.custom_minimum_size.x = 42
+	line.add_child(stamp)
+	var lbl: Label = _label(text, 16, color)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(lbl)
+	_journal_col.add_child(row)
+	_journal_col.move_child(row, 0)
+	if _journal_col.get_child_count() > MAX_JOURNAL + 1:
+		var oldest: Node = _journal_col.get_child(-2)
+		_journal_col.remove_child(oldest)
+		oldest.queue_free()
+	if not _journal_panel.visible:
+		_journal_unread += 1
+		_journal_alert = _journal_alert or urgent
+		_refresh_journal_btn()
+	if urgent and show_toast:
+		_toast_lbl.text = text
+		_toast_lbl.add_theme_color_override("font_color", color)
+		_toast_lbl.visible = true
+		_toast_ttl = TOAST_SEC
 
 
 # ---------------------------------------------------------------- refresh from snapshot
+
+static func _brief_money(value: int) -> String:
+	if absi(value) >= 999950000:
+		return "%.1f млрд" % (value / 1000000000.0)
+	if absi(value) >= 999950:
+		return "%.1f млн" % (value / 1000000.0)
+	if absi(value) >= 100000:
+		return "%.1f тыс." % (value / 1000.0)
+	return _fmt_money(value)
+
 
 func _refresh() -> void:
 	var snap: Dictionary = _view.get("snapshot")
@@ -1286,36 +1736,34 @@ func _refresh() -> void:
 	if me.is_empty():
 		return
 	var money: int = int(me.get("money", 0))
-	_money_lbl.text = "$ " + _fmt_money(money)
+	_money_lbl.text = "$ " + _brief_money(money)
+	_money_lbl.tooltip_text = "Чистые деньги   $%s\nНа строительство, грузовики и зарплаты." % _fmt_money(money)
 	_money_lbl.add_theme_color_override("font_color", Color(0.97, 0.9, 0.7) if money >= 0 else Color(1.0, 0.45, 0.38))
 	var dirty: int = int(me.get("dirty", 0))
-	_dirty_lbl.visible = dirty > 0 or int(me.get("dirty_min", 0)) > 0
-	_dirty_lbl.text = "грязные $ %s" % _fmt_money(dirty)
-	_dirty_lbl.tooltip_text = "Грязные деньги из подполья: +%d за минуту, отмыто %d.\nИми платят за туннели, цеха и взятки. На стройку наверху — только отмытые: включите «Отмывание» в лавке." % [int(me.get("dirty_min", 0)), int(me.get("laundered_min", 0))]
+	_dirty_column.visible = dirty > 0 or int(me.get("dirty_min", 0)) > 0 or _is_under()
+	_dirty_lbl.text = "$ %s" % _brief_money(dirty)
+	_dirty_lbl.tooltip_text = "В подполье $%s. За минуту поступило $%d, отмыто $%d.\nИми платят за туннели, цеха и взятки. На стройку наверху — только отмытые: включите «Отмывание» в лавке." % [_fmt_money(dirty), int(me.get("dirty_min", 0)), int(me.get("laundered_min", 0))]
 	var income: int = int(me.get("income_min", 0))
 	var upkeep: int = int(me.get("upkeep_min", 0))
 	var wages: int = int(me.get("wages_min", 0))
 	var washed: int = int(me.get("laundered_min", 0))
 	var net: int = income + washed - upkeep - wages
-	_flow_lbl.text = "+$%d  −$%d  = %s$%d/мин" % [income + washed, upkeep + wages, "+" if net >= 0 else "−", absi(net)]
+	_flow_lbl.text = "%s$%s" % ["+" if net >= 0 else "−", _brief_money(absi(net))]
 	_flow_lbl.add_theme_color_override("font_color", BAR_GOOD.lerp(TEXT_COLOR, 0.3) if net >= 0 else BAR_BAD)
 	_flow_lbl.tooltip_text = "За последнюю минуту:\nпродажи +%d\nотмыто +%d\nсодержание зданий и грузовиков −%d\nзарплаты рабочим −%d" % [income, washed, upkeep, wages]
-	_trucks_lbl.text = "Грузовики: %d/%d" % [int(me.get("trucks_idle", 0)), int(me.get("trucks_total", 0))]
+	_trucks_lbl.text = "%d/%d" % [int(me.get("trucks_idle", 0)), int(me.get("trucks_total", 0))]
 	_trucks_lbl.tooltip_text = "Свободно %d из %d грузовиков" % [int(me.get("trucks_idle", 0)), int(me.get("trucks_total", 0))]
-	_truck_btn.text = "+ Грузовик $%d" % _data.bal_i("truck_cost")
-	var cases: Array = me.get("cases", [])
-	var worst: int = 0
-	for c in cases:
-		worst = maxi(worst, int((c as Dictionary).get("stage", 0)))
-	_heat_btn.text = "ЖАР" if worst == 0 else "ЖАР · %s" % CASE_NAMES[mini(worst, CASE_NAMES.size() - 1)].to_upper()
-	_heat_btn.add_theme_color_override("font_color", GOLD if worst == 0 else (BAR_MID if worst == 1 else BAR_BAD))
+	_truck_btn.text = "+ $%d" % _data.bal_i("truck_cost")
+	var at_limit: bool = int(me.get("trucks_total", 0)) >= _data.bal_i("max_trucks")
+	_truck_btn.disabled = at_limit or money < _data.bal_i("truck_cost")
+	_truck_btn.tooltip_text = "Достигнут предел грузовиков" if at_limit else ("Не хватает чистых денег" if _truck_btn.disabled else "Купить грузовик")
+	_refresh_cases(me.get("cases", []))
 
 	var tick_rate: int = maxi(1, int(snap.get("tick_rate", 10)))
 	var secs: int = floori(float(int(snap.get("tick", 0))) / float(tick_rate))
 	var hour: float = float(snap.get("hour", 0.0))
-	(_clock_badge as Badge).hour = hour
-	_clock_badge.queue_redraw()
-	_clock_lbl.text = "День %d · %02d:%02d %s" % [int(snap.get("day", 1)), floori(hour), floori(fmod(hour, 1.0) * 60.0), PHASE_NAMES.get(str(snap.get("phase", "day")), "")]
+	_day_lbl.text = "День %d · %s" % [int(snap.get("day", 1)), PHASE_NAMES.get(str(snap.get("phase", "day")), "")]
+	_clock_lbl.text = "%02d:%02d" % [floori(hour), floori(fmod(hour, 1.0) * 60.0)]
 	_clock_lbl.tooltip_text = "Время в городе. Утром и днём лучше берут консервы, вечером — газировку и сигары, ночью пьют, а полиция видит меньше. Партия идёт %s" % ("%02d:%02d" % [floori(float(secs) / 60.0), secs % 60])
 	_rebuild_speed_buttons(snap.get("sim_speeds", []))
 	var time_control: bool = bool(snap.get("time_control", false))
@@ -1325,29 +1773,32 @@ func _refresh() -> void:
 		var b: Button = _speed_buttons[s]
 		b.disabled = not time_control
 		var on: bool = (paused and s == 0) or (not paused and s == speed)
-		if on:
-			b.add_theme_stylebox_override("normal", b.get_theme_stylebox("pressed"))
-			b.add_theme_color_override("font_color", Color(0.15, 0.08, 0.03))
-		else:
-			b.remove_theme_stylebox_override("normal")
-			b.remove_theme_color_override("font_color")
-	var votes: int = int(snap.get("rematch_votes", 0))
-	_rematch_btn.text = "Новая партия" if votes == 0 else "Новая партия (%d/%d)" % [votes, int(snap.get("humans", 1))]
+		b.set_pressed_no_signal(on)
+	_speed_box.visible = time_control
+	_menu_panel.set_votes(int(snap.get("rematch_votes", 0)), int(snap.get("humans", 1)))
 
 	for e_var in me.get("events", []):
 		var e: Dictionary = e_var
 		if int(e.get("seq", 0)) > _last_event_seq:
 			_last_event_seq = int(e["seq"])
-			_push_message(_event_text(e), _event_color(str(e.get("kind", ""))))
+			var kind: String = str(e.get("kind", ""))
+			var investigation: bool = kind in ["case_check", "case_search"]
+			if investigation:
+				_toast_ttl = 0.0
+				_toast_lbl.hide()
+			_push_message(_event_text(e), _event_color(kind), investigation or kind in ["case_rumors", "raid"], not investigation or not _case_btn.visible)
 	_refresh_cards()
 	_refresh_info()
 	_refresh_goals()
+	if _game_ui.visible:
+		_refresh_banner(true)
+	_update_minimap()
 
 
 func _event_color(kind: String) -> Color:
 	match kind:
 		"case_check", "case_search", "raid":
-			return Color(1.0, 0.45, 0.35)
+			return BAR_BAD
 		"case_rumors":
 			return Color(1.0, 0.75, 0.4)
 		"case_dropped", "case_check_clean", "case_search_clean", "bribed":
@@ -1404,25 +1855,25 @@ func _refresh_hint() -> void:
 	var tile: Vector2i = _view.get("hovered_tile")
 	var in_map: bool = (_view.get("map")).in_bounds(tile)
 	var reason: String = str(_view.get("hover_block_reason"))
+	_hint_lbl.visible = mode != "select"
+	_hint_lbl.add_theme_color_override("font_color", TEXT_COLOR)
 	match mode:
 		"dig":
-			_hint_lbl.text = "Рыть: зажмите ЛКМ и протяните прямоугольник · $%d · ПКМ/Esc — отмена" % int(_view.get("dig_preview_cost"))
-			if reason != "":
-				_hint_lbl.text = "Рыть: " + reason
+			_hint_lbl.text = "Протяните ЛКМ от люка или туннеля   ·   до $%d   ·   Esc отмена" % int(_view.get("dig_preview_cost"))
 		"build":
 			var type_id: String = str(_view.get("build_type"))
-			var name: String = str(_data.building_def(type_id).get("name", type_id))
-			if under:
-				_hint_lbl.text = "%s: ставится на вырытые клетки. ЛКМ — построить, R — повернуть, ПКМ/Esc — отмена" % name
-			else:
-				var cost_text: String = (" — цена $%d с землёй" % int(_view.call("build_cost", type_id, tile))) if in_map else ""
-				_hint_lbl.text = "%s%s. ЛКМ — построить, R — повернуть фасад, ПКМ/Esc — отмена" % [name, cost_text]
-			if reason != "" and in_map:
-				_hint_lbl.text = "%s: %s" % [name, reason]
+			var def: Dictionary = _data.building_def(type_id)
+			var name: String = str(def.get("name", type_id))
+			var price: String = "$%d" % int(def.get("cost", 0))
+			if not under and in_map:
+				price = "$%d с землёй" % int(_view.call("build_cost", type_id, tile))
+			_hint_lbl.text = "%s   ·   %s   ·   R поворот   ·   Esc отмена" % [name, price]
 		"demolish":
-			_hint_lbl.text = "Сжечь: ЛКМ по своему помещению — оно пропадёт со всем товаром" if under else "Снос: ЛКМ по своему зданию (вернётся %d%% цены). ПКМ/Esc — отмена" % roundi(_data.bal_f("demolish_refund_ratio") * 100.0)
-		_:
-			_hint_lbl.text = "Под землёй: роете туннели от своих зданий, ставите цеха и бары. Ваши здания над туннелями — люки наверх" if under else "Фермы — за городом, лавки — где живут люди. Кликните по дому: чего хотят жители"
+			_hint_lbl.text = "ЛКМ сожжёт помещение со всем товаром   ·   Esc отмена" if under else "ЛКМ снесёт здание и вернёт %d%% цены   ·   Esc отмена" % roundi(_data.bal_f("demolish_refund_ratio") * 100.0)
+			_hint_lbl.add_theme_color_override("font_color", BAR_BAD)
+	if reason != "" and in_map and mode in ["build", "dig"]:
+		_hint_lbl.text = reason.left(1).to_upper() + reason.substr(1) + "   ·   Esc отмена"
+		_hint_lbl.add_theme_color_override("font_color", BAR_BAD)
 
 
 # ---------------------------------------------------------------- info panel
@@ -1433,7 +1884,6 @@ func _refresh_info() -> void:
 	if not _in_game() or map == null or not map.call("in_bounds", tile):
 		_info_panel.visible = false
 		return
-	_info_panel.visible = true
 	var b: Dictionary = _view.call("building_at", tile)
 	if b.is_empty():
 		var di: int = int(map.call("district_at", tile))
@@ -1454,34 +1904,47 @@ func _show_district(index: int) -> void:
 	_info_title.text = str((map.get("district_names") as Array)[index])
 	var tier: int = int(d.get("tier", 0))
 	var max_tier: int = int(d.get("max_tier", 0))
-	_ui_begin()
-	_ui_text("[color=#c8b89a]%s[/color] · [color=%s][b]%s[/b][/color] · жителей [b]%d[/b]" % [str(t.get("name", type_id)), _hex(_tier_color(tier)), _tier_name(tier), int(d.get("pop", 0))])
+	_ui_begin("district_%d" % index)
+	_ui_text("[color=%s]%s[/color] · [color=%s]%s[/color] · жителей %d" % [_hex(MUTED), str(t.get("name", type_id)), _hex(_tier_color(tier).lerp(TEXT_COLOR, 0.25)), _tier_name(tier), int(d.get("pop", 0))])
 
-	_ui_header("Чего хотят жители")
+	var heat: float = float(d.get("my_heat", 0.0))
+	var case: Dictionary = d.get("my_case", {})
+	var stage: int = int(case.get("stage", 0))
+	if heat >= 1.0 or stage > 0 or bool(_view.get("underworld")) or _is_under():
+		_ui_header("Полиция ×%.1f" % float(t.get("police", 1.0)))
+		_ui_bar("Жар", heat / 100.0, HEAT_COLOR, "%d · %s" % [roundi(heat), CASE_NAMES[stage] if stage > 0 else "тихо"], _heat_tooltip())
+		_case_ui(index, case)
+
+	_ui_header("Основные потребности")
 	var sat: Dictionary = d.get("satisfaction", {})
 	var demand: Dictionary = d.get("demand_per_min", {})
 	for g_var in d.get("basic", []):
 		var g: String = str(g_var)
 		var s: float = float(sat.get(g, 0.0))
 		_ui_bar(_good_name(g), s, _need_color(s), "%d%% · %d/мин" % [roundi(s * 100.0), roundi(float(demand.get(g, 0.0)))], "Нужно для жизни и роста. Продают: %s" % _sellers_of(g))
+	if not (d.get("luxury", []) as Array).is_empty():
+		_ui_header("Роскошь")
 	for g_var2 in d.get("luxury", []):
 		var g2: String = str(g_var2)
 		var s2: float = float(sat.get(g2, 0.0))
 		var tip: String = "Роскошь: не обязательна, но поднимает потолок населения и хорошо платит."
 		if _data.is_illegal(g2):
-			tip += " Запрещено сухим законом — продаётся только из подполья (спикизи)."
-		_ui_bar(_good_name(g2) + " ✦", s2, DIRTY_COLOR if _data.is_illegal(g2) else _good_color(g2), "%d%% · %d/мин" % [roundi(s2 * 100.0), roundi(float(demand.get(g2, 0.0)))], tip)
+			tip += " Продают в подполье. Заведения — " + _sellers_of(g2) + "."
+		_ui_bar(_good_name(g2), s2, DIRTY_COLOR if _data.is_illegal(g2) else _good_color(g2), "%d%% · %d/мин" % [roundi(s2 * 100.0), roundi(float(demand.get(g2, 0.0)))], tip)
 
+	_ui_header("Развитие района")
 	var prog: float = float(d.get("tier_progress", 0.0))
 	if tier < max_tier:
 		var next_names: PackedStringArray = []
 		for g3 in d.get("next_basic", []):
 			next_names.append(_good_name(str(g3)).to_lower())
-		_ui_bar("Рост → " + _tier_name(tier + 1), maxf(prog, 0.0), _tier_color(tier + 1), "%d%%" % roundi(maxf(prog, 0.0) * 100.0),
+		_ui_bar("Рост", maxf(prog, 0.0), _tier_color(tier + 1), "%d%%" % roundi(maxf(prog, 0.0) * 100.0),
 			"Держите основные потребности выше %d%%, и жители вырастут." % roundi(_data.pop_f("upgrade_satisfaction") * 100.0))
-		_ui_text("[color=#9a9080]Обеспечьте основное на %d%% — вырастут до «%s», станут богаче и захотят: %s.[/color]" % [roundi(_data.pop_f("upgrade_satisfaction") * 100.0), _tier_name(tier + 1), ", ".join(next_names)])
+		_ui_text("[color=%s]Для уровня «%s» удовлетворяйте основные потребности на %d%%. Новый спрос — %s.[/color]" % [_hex(MUTED), _tier_name(tier + 1), roundi(_data.pop_f("upgrade_satisfaction") * 100.0), ", ".join(next_names)])
 	elif max_tier < _data.tier_count() - 1:
-		_ui_text("[color=#9a9080]Выше «%s» здесь не вырасти: богаче живут ближе к центру.[/color]" % _tier_name(tier))
+		_ui_text("[color=%s]Предел района — «%s». Более состоятельные жители селятся ближе к центру.[/color]" % [_hex(MUTED), _tier_name(tier)])
+	else:
+		_ui_text("[color=%s]Жители достигли высшего уровня.[/color]" % _hex(BAR_GOOD))
 	if prog < 0.0:
 		_ui_bar("Упадок", -prog, BAR_BAD, "→ " + _tier_name(tier - 1), "Основного не хватает — жители беднеют.")
 
@@ -1490,21 +1953,15 @@ func _show_district(index: int) -> void:
 	_ui_text("Свободных рук [b]%d[/b] из %d · зарплата $%.1f/мин · земля $%d" % [free_hands, int(d.get("labor", 0)), float(d.get("wage", 0.0)), int(d.get("land_price", 0))])
 	var infl: float = float(d.get("my_influence", 0.0))
 	var mine: bool = bool(d.get("mine", false))
-	_ui_bar("Ваше влияние", infl / 100.0, GOLD if mine else Color(0.6, 0.65, 0.8), ("★ район ваш" if mine else "%d%% / %d%%" % [roundi(infl), roundi(_data.bal_f("control_threshold"))]),
+	_ui_bar("Ваше влияние", infl / 100.0, GOLD if mine else MUTED, ("%d%% · ваш" % roundi(infl) if mine else "%d%% / %d%%" % [roundi(infl), roundi(_data.bal_f("control_threshold"))]),
 		"Растёт от ваших рабочих мест, лавок и продаж здесь. С %d%% район ваш: земля дешевле на %d%%." % [roundi(_data.bal_f("control_threshold")), roundi(_data.bal_f("control_land_discount") * 100.0)])
-
-	var heat: float = float(d.get("my_heat", 0.0))
-	var case: Dictionary = d.get("my_case", {})
-	if heat >= 1.0 or int(case.get("stage", 0)) > 0 or bool(_view.get("underworld")):
-		_ui_header("Подполье · полиция ×%.1f" % float(t.get("police", 1.0)))
-		_ui_bar("Жар", heat / 100.0, HEAT_COLOR, "%d · %s" % [roundi(heat), CASE_NAMES[int(case.get("stage", 0))] if int(case.get("stage", 0)) > 0 else "тихо"], _heat_tooltip())
-		_case_ui(index, case)
 
 	var allowed: PackedStringArray = []
 	for bt in _surface_order:
 		if (_data.building_def(bt).get("allowed_district_types", []) as Array).has(type_id):
 			allowed.append(str(_data.building_def(bt).get("name", bt)))
-	_ui_text("[color=#9a9080]Можно строить: %s[/color]" % (", ".join(allowed) if not allowed.is_empty() else "ничего"))
+	_ui_header("Доступные постройки")
+	_ui_text("[color=%s]%s[/color]" % [_hex(MUTED), ", ".join(allowed) if not allowed.is_empty() else "Строительство запрещено"])
 	_ui_end()
 
 
@@ -1522,18 +1979,20 @@ func _case_ui(district: int, case: Dictionary) -> void:
 		1:
 			_ui_text("[color=#ffc070]Слухи:[/color] копы присматриваются. Сбавьте обороты — жар сам остынет, а при %d придёт инспектор." % roundi(_data.bal_f("case_check_heat")))
 		2:
-			_ui_text("[color=#ff8a7a][b]Проверка:[/b] инспектор у «%s» — %d с.[/color] Остановите работающие цеха в %d кл. от этого здания до конца проверки или заплатите." % [tname, timer, _data.bal_i("check_radius")])
+			_ui_bar("Проверка", float(timer) / maxi(1, _data.bal_i("case_check_sec")), BAR_MID, "ещё %d с" % timer)
+			_ui_text("Инспектор у «%s». Остановите цеха в радиусе %d кл. до конца проверки или дайте взятку." % [tname, _data.bal_i("check_radius")])
 			var cost: int = _data.bal_i("bribe_inspector")
 			_ui_buttons([
 				{"text": "Взятка инспектору $%d" % cost, "cb": func() -> void: _submit("bribe", {"district": district}), "color": DIRTY_COLOR, "disabled": int(_view.call("my_player").get("dirty", 0)) < cost, "tooltip": "Платится грязными деньгами"},
 				{"text": "Показать", "cb": func() -> void: _select_building(target)},
 			])
 		3:
-			_ui_text("[color=#ff5a4a][b]Обыск:[/b] ордер на «%s» — %d с![/color] Всё подпольное в %d кл. от здания найдут: облава уничтожит помещения, обвалит туннели, изымет часть грязных и опечатает здание." % [tname, timer, _data.bal_i("search_radius")])
+			_ui_bar("Обыск", float(timer) / maxi(1, _data.bal_i("case_search_sec")), BAR_BAD, "через %d с" % timer)
+			_ui_text("Ордер на «%s». Уберите помещения в радиусе %d кл. или подкупите судью. При облаве вы потеряете цеха, туннели и часть денег, а здание опечатают." % [tname, _data.bal_i("search_radius")])
 			var cost2: int = _data.bal_i("bribe_judge")
 			_ui_buttons([
 				{"text": "Купить судью $%d" % cost2, "cb": func() -> void: _submit("bribe", {"district": district}), "color": DIRTY_COLOR, "disabled": int(_view.call("my_player").get("dirty", 0)) < cost2, "tooltip": "Платится грязными деньгами"},
-				{"text": "⇩ Спуститься к нему", "cb": func() -> void:
+				{"text": "В туннели", "cb": func() -> void:
 					_view.call("set_underground", true)
 					_view.call("focus_tile", Vector2i(int(target.get("x", 0)), int(target.get("y", 0)))), "color": HEAT_COLOR, "tooltip": "Спуститься в туннели у этого здания: остановите или сожгите помещения рядом"},
 				{"text": "Показать", "cb": func() -> void: _select_building(target)},
@@ -1544,6 +2003,8 @@ func _select_building(b: Dictionary) -> void:
 	if b.is_empty():
 		return
 	var tile: Vector2i = Vector2i(int(b["x"]), int(b["y"]))
+	_view.call("set_underground", b.has("layer"))
+	_view.call("set_mode", "select", "")
 	_view.call("focus_tile", tile)
 	_view.call("select_tile", tile)
 
@@ -1553,43 +2014,42 @@ func _show_building(b: Dictionary) -> void:
 	var def: Dictionary = _data.building_def(type_id)
 	var mine: bool = int(b["owner"]) == int(_view.get("local_player_id"))
 	_info_title.text = str(def.get("name", type_id))
-	_ui_begin()
+	_ui_begin("building_%d" % int(b["id"]))
 	if not mine:
-		_ui_text("Владелец: игрок %d\n[color=#9a9080]Что внутри — неизвестно.[/color]" % (int(b["owner"]) + 1))
+		_ui_text("Владелец — игрок %d\n[color=%s]Сведения о работе здания скрыты.[/color]" % [int(b["owner"]) + 1, _hex(MUTED)])
 		_ui_end()
 		return
 
-	_ui_text(_status_text(b, def))
-	_production_ui(b, def)
-	var tile: Vector2i = Vector2i(int(b["x"]), int(b["y"]))
-	if def.has("sells"):
-		var di: int = int((_view.get("map") as Object).call("district_at", tile))
-		var d: Dictionary = _view.call("district_info", di)
-		var sat: Dictionary = d.get("satisfaction", {})
-		for g_var in def["sells"]:
-			var g: String = str(g_var)
-			if sat.has(g):
-				var s: float = float(sat[g])
-				_ui_bar("Спрос закрыт", s, _need_color(s), "%d%%" % roundi(s * 100.0), "Насколько район обеспечен «%s» (все лавки вместе)" % _good_name(g))
-	_ui_text("[color=#9a9080]Содержание $%d/мин · зарплаты $%.1f/мин[/color]" % [roundi(float(def.get("upkeep_per_min", 0))), float(b.get("wage_min", 0.0))])
-
-	if float(def.get("launder_base_per_min", 0.0)) > 0.0:
-		_launder_ui(b)
-	_basement_ui(b)
 	for c_var in (_view.call("my_player") as Dictionary).get("cases", []):
 		var c: Dictionary = c_var
 		if int(c.get("target", -1)) == int(b["id"]):
 			_ui_header("Полиция")
 			_case_ui(int(c["district"]), c)
 
-	var specs: Array = []
+	_ui_text(_status_text(b, def))
+	var tile: Vector2i = Vector2i(int(b["x"]), int(b["y"]))
 	if not _data.is_storage(type_id) and int(b.get("sealed", 0)) <= 0:
 		var under: bool = b.has("layer")
-		specs.append({"text": "Запустить" if bool(b.get("paused", false)) else "Остановить", "tooltip": "Остановленный цех инспектор на проверке не найдёт" if under else "", "cb": func() -> void: _submit("toggle_under" if under else "toggle_building", {"x": tile.x, "y": tile.y})})
+		_ui_buttons([{
+			"text": "Запустить" if bool(b.get("paused", false)) else "Остановить",
+			"tooltip": "Остановленный цех инспектор на проверке не найдёт" if under else "",
+			"cb": func() -> void: _submit("toggle_under" if under else "toggle_building", {"x": tile.x, "y": tile.y}),
+		}])
+	_production_ui(b, def)
+	var upkeep: float = float(def.get("upkeep_per_min", 0))
+	if bool(b.get("paused", false)):
+		upkeep *= _data.bal_f("paused_upkeep_factor")
+	_ui_text("[color=%s]Содержание $%.1f/мин · зарплаты $%.1f/мин[/color]" % [_hex(MUTED), upkeep, float(b.get("wage_min", 0.0))])
+
+	if float(def.get("launder_base_per_min", 0.0)) > 0.0:
+		_launder_ui(b)
+	_basement_ui(b)
+
+	var specs: Array = []
 	if b.has("layer"):
 		specs.append({"text": "Сжечь", "color": HEAT_COLOR, "tooltip": "Уничтожить помещение со всем товаром: полиции нечего будет найти", "cb": func() -> void: _submit("burn_under", {"x": tile.x, "y": tile.y})})
 	elif bool(def.get("demolishable", true)):
-		specs.append({"text": "Снести (+$%d)" % roundi(float(def.get("cost", 0)) * _data.bal_f("demolish_refund_ratio")), "cb": func() -> void: _submit("demolish", {"x": tile.x, "y": tile.y})})
+		specs.append({"text": "Снести (+$%d)" % roundi(float(def.get("cost", 0)) * _data.bal_f("demolish_refund_ratio")), "color": HEAT_COLOR, "cb": func() -> void: _submit("demolish", {"x": tile.x, "y": tile.y})})
 	if not specs.is_empty():
 		_ui_buttons(specs)
 	_ui_end()
@@ -1599,16 +2059,33 @@ func _show_building(b: Dictionary) -> void:
 func _production_ui(b: Dictionary, def: Dictionary) -> void:
 	var recipe: Dictionary = def.get("recipe", {})
 	if not recipe.is_empty():
-		_ui_text("[color=#c8b89a]%s → %s за %d с[/color]" % [_goods_list(recipe.get("inputs", {})), _goods_list(recipe.get("outputs", {})), roundi(float(recipe["cycle_sec"]))])
+		_ui_header("Производство")
+		var inputs: Dictionary = recipe.get("inputs", {})
+		var source: String = "" if inputs.is_empty() else _goods_list(inputs) + " → "
+		_ui_text("%s%s за %d с" % [source, _goods_list(recipe.get("outputs", {})), roundi(float(recipe["cycle_sec"]))])
 		var total: int = _data.seconds_to_ticks(float(recipe["cycle_sec"]))
 		var frac: float = float(b.get("progress", 0)) / float(total) if bool(b.get("running", false)) else 0.0
 		_ui_bar("Работа", frac, Color(0.55, 0.7, 0.95), "%d%%" % roundi(frac * 100.0))
 	var sells: Array = def.get("sells", [])
 	if not sells.is_empty():
+		_ui_header("Продажи")
 		var names: PackedStringArray = []
 		for g in sells:
 			names.append(_good_name(str(g)))
-		_ui_text("Продаёт жителям района: %s · продано [b]%d[/b]" % [", ".join(names), int(b.get("sold_total", 0))])
+		_ui_text("%s · продано %d" % [", ".join(names), int(b.get("sold_total", 0))])
+		var tile: Vector2i = Vector2i(int(b["x"]), int(b["y"]))
+		var di: int = int((_view.get("map") as Object).call("district_at", tile))
+		var d: Dictionary = _view.call("district_info", di)
+		var sat: Dictionary = d.get("satisfaction", {})
+		var show_heading: bool = true
+		for good in sells:
+			if not sat.has(good):
+				continue
+			if show_heading:
+				_ui_header("Спрос обеспечен")
+				show_heading = false
+			var s: float = float(sat[good])
+			_ui_bar(_good_name(str(good)), s, _need_color(s), "%d%%" % roundi(s * 100.0), "Обеспеченность района по всем заведениям")
 	var stock: Dictionary = b.get("stock", {})
 	var incoming: Dictionary = b.get("incoming", {})
 	var cap: int = _data.storage_of(str(b["type"]))
@@ -1634,6 +2111,7 @@ func _production_ui(b: Dictionary, def: Dictionary) -> void:
 	if need > 0:
 		var staff: int = int(b.get("staff", 0))
 		var f: float = float(staff) / float(need)
+		_ui_header("Занятость")
 		_ui_bar("Рабочие", f, _need_color(f), "%d/%d" % [staff, need], "Нанимаются в ближайших районах. Неполная смена — работа медленнее.")
 
 
@@ -1642,11 +2120,11 @@ func _launder_ui(b: Dictionary) -> void:
 	var level: int = int(b.get("launder", 0))
 	var limit: int = int(b.get("launder_limit", 0))
 	_ui_header("Отмывание")
-	_ui_text("Лавка может правдоподобно показать [b]$%d/мин[/b] сверх выручки (выручка $%d/мин). Сейчас отмывается $%d/мин, комиссия %d%%." % [limit, int(b.get("revenue_min", 0)), int(b.get("launder_rate", 0)), roundi(_data.bal_f("launder_fee") * 100.0)])
+	_ui_text("Безопасный предел $%d/мин · выручка $%d/мин\nСейчас $%d/мин · комиссия %d%%" % [limit, int(b.get("revenue_min", 0)), int(b.get("launder_rate", 0)), roundi(_data.bal_f("launder_fee") * 100.0)])
 	_ui_buttons([
 		{"text": "Выкл", "pressed": level == 0, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 0})},
 		{"text": "В пределах", "pressed": level == 1, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 1}), "tooltip": "Безопасно: не больше, чем лавка правдоподобно зарабатывает"},
-		{"text": "Сверх ×%.0f (жар!)" % _data.bal_f("launder_over_factor"), "pressed": level == 2, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 2}), "color": HEAT_COLOR, "tooltip": "Быстрее, но каждый лишний доллар поднимает жар в районе"},
+		{"text": "×%.0f (жар!)" % _data.bal_f("launder_over_factor"), "pressed": level == 2, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 2}), "color": HEAT_COLOR, "tooltip": "Быстрее, но каждый лишний доллар поднимает жар в районе"},
 	])
 
 
@@ -1660,11 +2138,11 @@ func _basement_ui(b: Dictionary) -> void:
 		if _data.front_of(t).has(str(b["type"])):
 			fronts.append(str(_data.building_def(t).get("short", _data.building_def(t).get("name", t))))
 	_ui_header("Подполье · видите только вы")
-	var text: String = "[color=#b98aff]Под зданием люк в вашу сеть туннелей №%d.[/color] Товар из подвала поднимается здесь в грузовики." % (net + 1) if net >= 0 else "[color=#b98aff]Под зданием можно начать рыть туннели.[/color] Это будет люк: через него подполье связано с улицей."
+	var text: String = "Люк в сеть №%d. Здесь товар перегружают в грузовики." % (net + 1) if net >= 0 else "Выройте туннель под зданием, чтобы открыть люк на улицу."
 	if not fronts.is_empty():
 		text += " Вход для: %s." % ", ".join(fronts)
 	_ui_text(text)
-	_ui_buttons([{"text": "⇩ Спуститься (Tab)", "color": DIRTY_COLOR, "cb": func() -> void:
+	_ui_buttons([{"text": "Спуститься в туннели    Tab", "color": DIRTY_COLOR, "cb": func() -> void:
 		_view.call("set_underground", true)
 		_view.call("focus_tile", Vector2i(int(b["x"]), int(b["y"])))}])
 
@@ -1756,7 +2234,7 @@ func _build_tooltip(type_id: String) -> String:
 	var lines: PackedStringArray = [str(def.get("name", type_id)), str(def.get("description", ""))]
 	var need_tier: int = _data.unlock_tier(type_id)
 	if need_tier > 1:
-		lines.append("🔒 Откроется, когда у вас будет лавка у жителей «%s»" % _tier_name(need_tier - 1))
+		lines.append("Откроется, когда у вас будет лавка у жителей «%s»" % _tier_name(need_tier - 1))
 	var recipe: Dictionary = def.get("recipe", {})
 	if not recipe.is_empty():
 		var needs: Dictionary = recipe.get("inputs", {})

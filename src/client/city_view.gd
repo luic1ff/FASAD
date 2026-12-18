@@ -46,6 +46,7 @@ var _ghost: Node3D = null
 var _ghost_type: String = ""
 var _ghost_mat: StandardMaterial3D = null
 var _focused: bool = false
+var _ui_blocked: bool = false
 var _net: Node = null
 var _kit: KitScript = null
 var _decor: Dictionary = {} # Vector2i -> Node3D (hidden while a building stands there)
@@ -85,6 +86,7 @@ func _ready() -> void:
 	if _net != null:
 		_net.connect("snapshot_received", apply_snapshot)
 		_net.connect("match_restarted", _on_match_restarted)
+		_net.connect("connection_status_changed", _on_connection_status)
 
 
 # ---------------------------------------------------------------- coordinates
@@ -794,6 +796,11 @@ func rect_center(r: Rect2i) -> Vector3:
 # ---------------------------------------------------------------- snapshot
 
 func apply_snapshot(snap: Dictionary) -> void:
+	if str(snap.get("mode", "city")) == "regions": # region_view.gd draws that world; keep the clock for atmosphere
+		snapshot = snap
+		visible = false
+		return
+	visible = true
 	snapshot = snap
 	if _net != null:
 		local_player_id = int(_net.get("local_player_id"))
@@ -866,6 +873,14 @@ func building_by_id(id: int) -> Dictionary:
 	return _buildings_by_id.get(id, {})
 
 
+func _on_connection_status(_text: String, connected: bool, _hosting: bool, _player_id: int) -> void:
+	if not connected:
+		visible = true # back to the menu: the city stands behind it again
+	if not connected and local_player_id >= 0:
+		local_player_id = -1
+		_on_match_restarted()
+
+
 func _on_match_restarted() -> void:
 	for n in _building_nodes.values():
 		(n as Node3D).queue_free()
@@ -875,14 +890,30 @@ func _on_match_restarted() -> void:
 		(n as Node3D).queue_free()
 	for n in _police_nodes.values():
 		(n as Node3D).queue_free()
+	for popup in _popups:
+		(popup["label"] as Label3D).queue_free()
+	_popups.clear()
+	_sold_seen.clear()
+	snapshot = {}
+	_buildings_by_id.clear()
+	_buildings_by_tile.clear()
+	_under_by_tile.clear()
+	_under.apply({}, {}, [], [])
+	_update_decor_visibility()
 	_basement_nodes.clear()
 	_police_nodes.clear()
 	_building_nodes.clear()
 	_truck_nodes.clear()
 	_truck_targets.clear()
 	_focused = false
-	set_mode("select", "")
-	select_tile(Vector2i(-1, -1))
+	_links_key = ""
+	_clear_hover()
+	set_underworld(false)
+	if underground:
+		set_underground(false)
+	else:
+		set_mode("select", "")
+		select_tile(Vector2i(-1, -1))
 
 
 func _create_building_node(e: Dictionary) -> Node3D:
@@ -986,10 +1017,27 @@ var _highlight_key: String = ""
 var _links: Node3D = null
 var _links_key: String = ""
 var _district_labels: Array[Label3D] = []
+var _hidden_label: int = -1
+
+
+# The HUD banner already names the district under the camera: its floating label would repeat it.
+func hide_district_label(index: int) -> void:
+	if index == _hidden_label:
+		return
+	if _hidden_label >= 0 and _hidden_label < _district_labels.size():
+		_district_labels[_hidden_label].visible = true
+	_hidden_label = index
+	if index >= 0 and index < _district_labels.size():
+		_district_labels[index].visible = false
 
 
 # Build mode: every empty lot where this building is allowed glows green. Rules are seen, not read.
 func _refresh_highlight() -> void:
+	if mode != "build" or underground or _ui_blocked or _unlock_reason(build_type, my_player()) != "":
+		if _highlight != null:
+			_highlight.visible = false
+		_highlight_key = ""
+		return
 	if _highlight == null:
 		_highlight = MultiMeshInstance3D.new()
 		_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1008,11 +1056,8 @@ func _refresh_highlight() -> void:
 		mm.mesh = quad
 		_highlight.multimesh = mm
 		add_child(_highlight)
-	_highlight.visible = mode == "build"
-	if mode != "build":
-		_highlight_key = ""
-		return
-	var key: String = "%s|%d" % [build_type, _buildings_by_id.size()]
+	_highlight.visible = true
+	var key: String = "%s|%d|%d" % [build_type, build_rot, _buildings_by_id.size()]
 	if key == _highlight_key:
 		return
 	_highlight_key = key
@@ -1020,7 +1065,10 @@ func _refresh_highlight() -> void:
 	for y in range(map.height):
 		for x in range(map.width):
 			var t: Vector2i = Vector2i(x, y)
-			if map.is_lot(t) and auto_rotation(build_type, t) >= 0: # a real spot: free, right district, facade on a street
+			if not map.is_lot(t):
+				continue
+			var fits: bool = auto_rotation(build_type, t) >= 0 if build_rot < 0 else placement_reason(build_type, t, build_rot) == ""
+			if fits:
 				xforms.append(Transform3D(Basis.IDENTITY, tile_to_world(Vector2(t)) + Vector3(0, 0.07, 0)))
 	var mm2: MultiMesh = _highlight.multimesh
 	mm2.instance_count = xforms.size()
@@ -1275,8 +1323,17 @@ func _update_traffic(delta: float) -> void:
 # ---------------------------------------------------------------- per frame
 
 func _process(delta: float) -> void:
-	_update_hover()
+	if not visible:
+		return
 	if not snapshot.is_empty():
+		if not _ui_blocked:
+			# Releasing over a HUD control may never reach _unhandled_input.
+			if _dig_start.x >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+				_dig_start = Vector2i(-1, -1)
+			if get_viewport().gui_get_hovered_control() == null:
+				_update_hover(get_viewport().get_mouse_position())
+			elif hovered_tile.x >= 0:
+				_clear_hover()
 		_update_traffic(delta)
 	_update_popups(delta)
 	_update_horizon(delta)
@@ -1291,24 +1348,34 @@ func _process(delta: float) -> void:
 		node.position = node.position.lerp(target, k)
 
 
-func _update_hover() -> void:
+func _clear_hover() -> void:
 	hovered_tile = Vector2i(-1, -1)
+	hover_block_reason = ""
+	dig_preview_cost = 0
+	if _hover_box != null:
+		_hover_box.visible = false
+	_set_ghost_visible(false)
+	if _under != null:
+		_under.hide_cursors()
+
+
+func _update_hover(mouse: Vector2) -> void:
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	if cam == null or map == null:
+		_clear_hover()
 		return
-	var mouse: Vector2 = get_viewport().get_mouse_position()
 	var origin: Vector3 = cam.project_ray_origin(mouse)
 	var dir: Vector3 = cam.project_ray_normal(mouse)
 	if absf(dir.y) < 0.0001:
+		_clear_hover()
 		return
 	var t: float = (pick_y() - origin.y) / dir.y
 	if t < 0.0:
+		_clear_hover()
 		return
 	var tile: Vector2i = world_to_tile(origin + dir * t)
 	if not map.in_bounds(tile):
-		_hover_box.visible = false
-		_set_ghost_visible(false)
-		_under.hide_cursors()
+		_clear_hover()
 		return
 	hovered_tile = tile
 	var pos: Vector3 = tile_to_world(Vector2(tile))
@@ -1372,28 +1439,7 @@ func set_underground(on: bool) -> void:
 func _update_under_cursor(tile: Vector2i) -> void:
 	_under.hide_cursors()
 	if mode == "dig":
-		var a: Vector2i = _dig_start if _dig_start.x >= 0 else tile
-		var lo: Vector2i = Vector2i(mini(a.x, tile.x), mini(a.y, tile.y))
-		var hi: Vector2i = Vector2i(maxi(a.x, tile.x), maxi(a.y, tile.y))
-		var tiles: Array[Vector2i] = []
-		var colors: Array[Color] = []
-		var cap: int = data.bal_i("dig_max_per_command")
-		var count: int = (hi.x - lo.x + 1) * (hi.y - lo.y + 1)
-		var cost: int = 0
-		for y in range(lo.y, hi.y + 1):
-			for x in range(lo.x, hi.x + 1):
-				var t: Vector2i = Vector2i(x, y)
-				tiles.append(t)
-				if count > cap or not map.is_land(t):
-					colors.append(Color(0.95, 0.25, 0.2, 0.55))
-				elif _under.dug.has(t):
-					colors.append(Color(0.8, 0.8, 0.8, 0.25))
-				else:
-					colors.append(Color(0.35, 1.0, 0.45, 0.55))
-					cost += data.bal_i("dig_cost_per_tile")
-		_under.show_rect(tiles, colors)
-		hover_block_reason = ("за раз не больше %d клеток" % cap) if count > cap else ""
-		dig_preview_cost = cost
+		_preview_dig(_dig_start if _dig_start.x >= 0 else tile, tile)
 	elif mode == "build":
 		var rot: int = maxi(0, build_rot)
 		hover_rot = rot
@@ -1404,12 +1450,79 @@ func _update_under_cursor(tile: Vector2i) -> void:
 var dig_preview_cost: int = 0
 
 
-# Client mirror of the server's rule for an underground room (the server decides).
-func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
+func _dig_reachable(tile: Vector2i, planned: Dictionary) -> bool:
+	var above: Dictionary = _buildings_by_tile.get(tile, {})
+	if not above.is_empty() and int(above["owner"]) == local_player_id:
+		return true
+	for dir in CityMapScript.DIRS:
+		if _under.dug.has(tile + dir) or planned.has(tile + dir):
+			return true
+	return false
+
+
+# Preview only the reachable, affordable part of a drag. The server also knows about hidden tunnels.
+func _preview_dig(a: Vector2i, b: Vector2i) -> void:
+	var lo: Vector2i = a.min(b)
+	var hi: Vector2i = a.max(b)
+	var cap: int = data.bal_i("dig_max_per_command")
+	var too_large: bool = (hi.x - lo.x + 1) * (hi.y - lo.y + 1) > cap
+	var tiles: Array[Vector2i] = []
+	var colors: Array[Color] = []
+	var pending: Array[int] = []
+	hover_block_reason = "за раз не больше %d клеток" % cap if too_large else "под водой не копают"
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var t: Vector2i = Vector2i(x, y)
+			tiles.append(t)
+			colors.append(Color(0.95, 0.25, 0.2, 0.55))
+			if too_large or not map.is_land(t):
+				continue
+			if _under.dug.has(t):
+				colors[-1] = Color(0.8, 0.8, 0.8, 0.25)
+				hover_block_reason = "здесь уже есть туннель"
+			else:
+				pending.append(tiles.size() - 1)
+
 	var me: Dictionary = my_player()
+	var funds: int = int(me.get("money", 0)) + int(me.get("dirty", 0))
+	var price: int = data.bal_i("dig_cost_per_tile")
+	var planned: Dictionary = {}
+	if not pending.is_empty():
+		hover_block_reason = "не хватает денег" if funds < price else "начните под своим зданием или рядом со своим туннелем"
+	# Use the same expansion order as Commands._cmd_dig when funds cover only part of the rectangle.
+	var progress: bool = true
+	while progress and not pending.is_empty() and funds >= price:
+		progress = false
+		for i in range(pending.size() - 1, -1, -1):
+			var index: int = pending[i]
+			if not _dig_reachable(tiles[index], planned):
+				continue
+			planned[tiles[index]] = true
+			colors[index] = Color(0.35, 1.0, 0.45, 0.55)
+			pending.remove_at(i)
+			progress = true
+			funds -= price
+			if funds < price:
+				break
+	if not planned.is_empty():
+		hover_block_reason = ""
+	dig_preview_cost = planned.size() * price
+	_under.show_rect(tiles, colors)
+
+
+func _unlock_reason(type_id: String, me: Dictionary) -> String:
 	var need: int = data.unlock_tier(type_id)
 	if need > int(me.get("unlocked_tier", 1)):
 		return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))
+	return ""
+
+
+# Client mirror of the server's rule for an underground room (the server decides).
+func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
+	var me: Dictionary = my_player()
+	var locked: String = _unlock_reason(type_id, me)
+	if locked != "":
+		return locked
 	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
 	var fronts: Array[String] = data.front_of(type_id)
 	var door: bool = fronts.is_empty()
@@ -1465,10 +1578,14 @@ func placement_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
 
 
 func build_block_reason(type_id: String, tile: Vector2i, rot: int) -> String:
+	var me: Dictionary = my_player()
+	var locked: String = _unlock_reason(type_id, me)
+	if locked != "":
+		return locked
 	var reason: String = placement_reason(type_id, tile, rot)
 	if reason != "":
 		return reason
-	if int(my_player().get("money", 0)) < build_cost(type_id, tile):
+	if int(me.get("money", 0)) < build_cost(type_id, tile):
 		return "не хватает денег"
 	return ""
 
@@ -1505,9 +1622,25 @@ func build_cost(type_id: String, tile: Vector2i) -> int:
 
 # ---------------------------------------------------------------- input
 
+func set_ui_blocked(blocked: bool) -> void:
+	if blocked == _ui_blocked:
+		return
+	_ui_blocked = blocked
+	if visible and _camera_rig != null and _camera_rig.has_method("set_ui_blocked"): # hidden in «Регионы»: the rig is region_view's
+		_camera_rig.call("set_ui_blocked", blocked)
+	if blocked:
+		_dig_start = Vector2i(-1, -1)
+		_clear_hover()
+	_refresh_highlight()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _ui_blocked or snapshot.is_empty() or not visible:
+		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_update_hover(mb.position)
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			if underground and mode == "dig" and map.in_bounds(hovered_tile):
 				_dig_start = hovered_tile # drag out a tunnel, release to dig
@@ -1530,6 +1663,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_tile(Vector2i(-1, -1))
 		elif key.pressed and not key.echo and key.keycode == KEY_R and mode == "build":
 			build_rot = (hover_rot + 1) % 4 # R turns the facade; the choice sticks until build mode ends
+			_refresh_highlight()
 			get_viewport().set_input_as_handled()
 
 
@@ -1748,8 +1882,15 @@ func _refresh_police() -> void:
 	var wanted: Dictionary = {}
 	for c_var in my_player().get("cases", []):
 		var c: Dictionary = c_var
-		if int(c.get("stage", 0)) >= 2 and _buildings_by_id.has(int(c.get("target", -1))):
-			wanted[int(c["target"])] = int(c["stage"])
+		var target: int = int(c.get("target", -1))
+		var stage: int = int(c.get("stage", 0))
+		if stage < 2 or not _buildings_by_id.has(target):
+			continue
+		# Several districts can investigate the same address.
+		var current: Dictionary = wanted.get(target, {})
+		var prior_stage: int = int(current.get("stage", 0))
+		if stage > prior_stage or (stage == prior_stage and int(c["timer"]) < int(current["timer"])):
+			wanted[target] = c
 	for id_var in _police_nodes.keys():
 		if not wanted.has(id_var):
 			(_police_nodes[id_var] as Node3D).queue_free()
@@ -1774,10 +1915,15 @@ func _refresh_police() -> void:
 		light.position = Vector3(0, 0.9, 0)
 		root.add_child(light)
 		var tag: Label3D = _world_label(36, Vector3(0, 1.6, 0))
-		tag.text = "проверка" if int(wanted[id_var2]) == 2 else "ОБЫСК"
-		tag.modulate = Color(0.6, 0.75, 1.0) if int(wanted[id_var2]) == 2 else Color(1.0, 0.4, 0.35)
+		tag.name = "Case"
 		root.add_child(tag)
 		_police_nodes[id_var2] = root
+	for target_id in wanted:
+		var investigation: Dictionary = wanted[target_id]
+		var search: bool = int(investigation["stage"]) == 3
+		var label: Label3D = _police_nodes[target_id].get_node("Case")
+		label.text = "%s · %d с" % ["ОБЫСК" if search else "Проверка", int(investigation["timer"])]
+		label.modulate = Color(1.0, 0.49, 0.4) if search else Color(0.68, 0.84, 1.0)
 
 
 func _update_police(delta: float) -> void:

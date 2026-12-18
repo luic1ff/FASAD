@@ -1,0 +1,226 @@
+{
+  "_comment": "Buildings of the «Регионы» mode (see DESIGN.md §4.1). cost = clean money; materials = goods taken from your storehouses in the same region (town hall, mini town hall, warehouse). zone: 'inner' = only inside the inner (housing) radius of your town hall or mini town hall, 'outer' = anywhere inside your outer radius. workforce = resident tier whose people work here (0 = Селяне, 1 = Рабочие, 2 = Служащие, 3 = Богачи). deposit = must stand on that mineral deposit; resource = the region must have it. service = covers houses within its radius (a need of data/regions.json tiers). unlock_tier = you need a house of that tier (1 = Селяне). Underground rooms come from data/buildings.json.",
+  "town_hall": {
+    "name": "Ратуша", "buildable": false, "demolishable": false, "size": [2, 2], "hall": "town", "any_access": true,
+    "cost": 0, "upkeep_per_min": 0, "storage": 60, "storage_all": true,
+    "color": [0.75, 0.68, 0.5], "height": 2.2,
+    "description": "Сердце города: склад, гараж грузовиков и два радиуса застройки. Улучшается вручную."
+  },
+  "mini_hall": {
+    "short": "Мини-ратуша", "group": "hall",
+    "name": "Мини-ратуша", "size": [2, 1], "hall": "mini", "zone": "road",
+    "cost": 600, "materials": {"wood": 12}, "upkeep_per_min": 6, "storage": 20, "storage_all": true,
+    "color": [0.7, 0.62, 0.48], "height": 1.4,
+    "description": "Даёт два малых радиуса застройки там, куда дотянулась ваша дорога. Сколько их можно — зависит от уровня ратуши."
+  },
+  "warehouse": {
+    "short": "Склад", "group": "hall",
+    "name": "Склад", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 150, "materials": {"wood": 6}, "upkeep_per_min": 3, "storage": 40, "storage_all": true,
+    "color": [0.5, 0.42, 0.3], "height": 1.0,
+    "description": "Ещё один склад: ближе к производству — короче рейсы грузовиков."
+  },
+  "house": {
+    "short": "Дом", "group": "home",
+    "name": "Дом", "size": [1, 1], "house": true, "zone": "inner",
+    "cost": 30, "materials": {"wood": 2}, "upkeep_per_min": 0, "storage": 0,
+    "color": [0.7, 0.6, 0.45], "height": 1.0,
+    "description": "Здесь живут ваши люди: платят налоги и работают. Повышайте дом вручную, когда его нужды закрыты."
+  },
+  "market": {
+    "short": "Рынок", "group": "home",
+    "name": "Рынок", "size": [2, 1], "zone": "inner", "service": {"need": "market", "radius": 7},
+    "workers": 2, "workforce": 0, "cost": 120, "materials": {"wood": 4}, "upkeep_per_min": 3, "storage": 0,
+    "color": [0.8, 0.55, 0.3], "height": 0.9,
+    "description": "Через рынок дома в его радиусе берут товары с ваших складов. Без рынка дом ничего не получит."
+  },
+  "church": {
+    "short": "Церковь", "group": "home", "unlock_tier": 2,
+    "name": "Церковь", "size": [2, 2], "zone": "inner", "service": {"need": "church", "radius": 9},
+    "workers": 2, "workforce": 1, "cost": 400, "materials": {"wood": 6, "brick": 8}, "upkeep_per_min": 6, "storage": 0,
+    "color": [0.85, 0.82, 0.75], "height": 2.4,
+    "description": "Нужна Рабочим и всем, кто выше."
+  },
+  "school": {
+    "short": "Школа", "group": "home", "unlock_tier": 3,
+    "name": "Школа", "size": [2, 2], "zone": "inner", "service": {"need": "school", "radius": 9},
+    "workers": 3, "workforce": 2, "cost": 700, "materials": {"brick": 10, "steel": 4}, "upkeep_per_min": 10, "storage": 0,
+    "color": [0.75, 0.4, 0.3], "height": 1.8,
+    "description": "Нужна Служащим и Богачам."
+  },
+  "theatre": {
+    "short": "Театр", "group": "home", "unlock_tier": 4,
+    "name": "Театр", "size": [2, 2], "zone": "inner", "service": {"need": "theatre", "radius": 11},
+    "workers": 4, "workforce": 3, "cost": 1500, "materials": {"concrete": 8, "glass": 6, "steel": 6}, "upkeep_per_min": 20, "storage": 0,
+    "color": [0.7, 0.2, 0.25], "height": 2.6,
+    "description": "Нужен Богачам."
+  },
+  "lumberjack": {
+    "short": "Лесоруб", "group": "raw", "chain": "wood",
+    "name": "Хижина лесоруба", "size": [1, 1], "zone": "outer", "workers": 1, "workforce": 0,
+    "cost": 50, "materials": {"wood": 1}, "upkeep_per_min": 1, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"logs": 2}, "cycle_sec": 15},
+    "color": [0.5, 0.36, 0.22], "height": 0.9,
+    "description": "Валит лес и складывает брёвна. Лес есть в любом регионе."
+  },
+  "lumber_camp": {
+    "short": "Лесопилка", "group": "factory", "chain": "wood",
+    "name": "Лесопилка", "size": [2, 1], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 100, "materials": {"wood": 2}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {"logs": 2}, "outputs": {"wood": 2}, "cycle_sec": 15},
+    "color": [0.55, 0.4, 0.25], "height": 1.0,
+    "description": "Пилит доски из брёвен. Одна лесопилка — на одного-двух лесорубов."
+  },
+  "clay_pit": {
+    "short": "Глина", "group": "raw", "chain": "brick", "unlock_tier": 2,
+    "name": "Глиняный карьер", "size": [2, 2], "zone": "outer", "deposit": "clay", "workers": 2, "workforce": 0,
+    "cost": 120, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"clay": 2}, "cycle_sec": 20},
+    "color": [0.7, 0.45, 0.32], "height": 0.4,
+    "description": "Копает глину. Только на залежи глины. Открывается с Рабочими."
+  },
+  "brickworks": {
+    "short": "Кирпич", "group": "factory", "chain": "brick", "unlock_tier": 2,
+    "name": "Кирпичный завод", "size": [2, 1], "zone": "outer", "workers": 3, "workforce": 1,
+    "cost": 250, "materials": {"wood": 6}, "upkeep_per_min": 4, "storage": 12,
+    "recipe": {"inputs": {"clay": 2}, "outputs": {"brick": 2}, "cycle_sec": 20},
+    "color": [0.72, 0.3, 0.22], "height": 1.6,
+    "description": "Обжигает кирпич из глины. Кирпичное дело — работа для Рабочих."
+  },
+  "wheat_farm": {
+    "short": "Пшеница", "group": "raw", "chain": "bread",
+    "name": "Пшеничное поле", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 120, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"wheat": 2}, "cycle_sec": 20},
+    "color": [0.93, 0.82, 0.45], "height": 0.5,
+    "description": "Растит пшеницу для хлеба."
+  },
+  "bakery": {
+    "short": "Пекарня", "group": "factory", "chain": "bread",
+    "name": "Пекарня", "size": [2, 1], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 200, "materials": {"wood": 5}, "upkeep_per_min": 3, "storage": 12,
+    "recipe": {"inputs": {"wheat": 2}, "outputs": {"bread": 2}, "cycle_sec": 15},
+    "color": [0.85, 0.6, 0.3], "height": 1.3,
+    "description": "Печёт хлеб из пшеницы. Хлеб нужен всем жителям."
+  },
+  "sheep_farm": {
+    "short": "Овцы", "group": "raw", "chain": "clothes",
+    "name": "Овечья ферма", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 120, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"wool": 2}, "cycle_sec": 20},
+    "color": [0.6, 0.72, 0.4], "height": 0.5,
+    "description": "Стрижёт овец: шерсть для одежды."
+  },
+  "tailor": {
+    "short": "Портной", "group": "factory", "chain": "clothes",
+    "name": "Ткацкая мастерская", "size": [2, 1], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 200, "materials": {"wood": 5}, "upkeep_per_min": 3, "storage": 12,
+    "recipe": {"inputs": {"wool": 2}, "outputs": {"clothes": 2}, "cycle_sec": 20},
+    "color": [0.45, 0.5, 0.75], "height": 1.3,
+    "description": "Шьёт одежду из шерсти. Одежда нужна всем жителям."
+  },
+  "corn_farm": {
+    "short": "Кукуруза", "group": "raw", "chain": "canned", "unlock_tier": 2,
+    "name": "Кукурузное поле", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 150, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 16,
+    "recipe": {"inputs": {}, "outputs": {"corn": 4}, "cycle_sec": 20},
+    "color": [0.95, 0.8, 0.25], "height": 0.5,
+    "description": "Кукуруза: в консервы, а в подвале — в брагу и самогон."
+  },
+  "cannery": {
+    "short": "Консервы", "group": "factory", "chain": "canned", "unlock_tier": 2,
+    "name": "Консервный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 1,
+    "cost": 450, "materials": {"wood": 4, "brick": 6}, "upkeep_per_min": 8, "storage": 16,
+    "recipe": {"inputs": {"corn": 4}, "outputs": {"canned": 6}, "cycle_sec": 15},
+    "color": [0.9, 0.9, 0.85], "height": 1.8,
+    "description": "Консервы для Рабочих и выше. Работают Рабочие."
+  },
+  "coal_mine": {
+    "short": "Уголь", "group": "raw", "chain": "coal", "unlock_tier": 2,
+    "name": "Угольная шахта", "mountain": true, "size": [2, 2], "zone": "outer", "deposit": "coal", "workers": 3, "workforce": 1,
+    "cost": 300, "materials": {"wood": 6, "brick": 4}, "upkeep_per_min": 5, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"coal": 2}, "cycle_sec": 20},
+    "color": [0.2, 0.2, 0.22], "height": 1.6,
+    "description": "Уголь греет дома Рабочих и плавит сталь. Шахта ставится на залежь вплотную к горе; угля нет в каждом регионе."
+  },
+  "iron_mine": {
+    "short": "Руда", "group": "raw", "chain": "steel", "unlock_tier": 2,
+    "name": "Железный рудник", "mountain": true, "size": [2, 2], "zone": "outer", "deposit": "iron", "workers": 3, "workforce": 1,
+    "cost": 300, "materials": {"wood": 6, "brick": 4}, "upkeep_per_min": 5, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"iron_ore": 2}, "cycle_sec": 20},
+    "color": [0.55, 0.4, 0.38], "height": 1.6,
+    "description": "Железная руда для стали. Рудник ставится на залежь вплотную к горе."
+  },
+  "steel_mill": {
+    "short": "Сталь", "group": "factory", "chain": "steel", "unlock_tier": 2,
+    "name": "Сталелитейный завод", "size": [2, 1], "zone": "outer", "workers": 5, "workforce": 1,
+    "cost": 600, "materials": {"wood": 4, "brick": 10}, "upkeep_per_min": 10, "storage": 12,
+    "recipe": {"inputs": {"iron_ore": 2, "coal": 2}, "outputs": {"steel": 2}, "cycle_sec": 30},
+    "color": [0.62, 0.66, 0.72], "height": 2.0,
+    "description": "Плавит сталь из руды и угля. Сталь поднимает Рабочих до Служащих."
+  },
+  "quarry": {
+    "short": "Камень", "group": "raw", "chain": "concrete", "unlock_tier": 3,
+    "name": "Известняковый карьер", "mountain": true, "size": [2, 2], "zone": "outer", "deposit": "stone", "workers": 3, "workforce": 1,
+    "cost": 250, "materials": {"wood": 4, "brick": 4}, "upkeep_per_min": 4, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"stone": 2}, "cycle_sec": 20},
+    "color": [0.8, 0.78, 0.7], "height": 0.4,
+    "description": "Известняк для бетона. Карьер ставится на залежь вплотную к горе."
+  },
+  "cement_works": {
+    "short": "Бетон", "group": "factory", "chain": "concrete", "unlock_tier": 3,
+    "name": "Цементный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 2,
+    "cost": 700, "materials": {"brick": 6, "steel": 4}, "upkeep_per_min": 12, "storage": 12,
+    "recipe": {"inputs": {"stone": 2, "coal": 1}, "outputs": {"concrete": 2}, "cycle_sec": 30},
+    "color": [0.6, 0.6, 0.58], "height": 2.0,
+    "description": "Бетон для домов Богачей. Работают Служащие."
+  },
+  "sand_pit": {
+    "short": "Песок", "group": "raw", "chain": "glass", "unlock_tier": 3,
+    "name": "Песчаный карьер", "size": [2, 2], "zone": "outer", "deposit": "sand", "workers": 2, "workforce": 1,
+    "cost": 200, "materials": {"wood": 4, "brick": 2}, "upkeep_per_min": 3, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"sand": 2}, "cycle_sec": 20},
+    "color": [0.9, 0.82, 0.6], "height": 0.3,
+    "description": "Песок для стекла."
+  },
+  "glassworks": {
+    "short": "Стекло", "group": "factory", "chain": "glass", "unlock_tier": 3,
+    "name": "Стекольный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 2,
+    "cost": 700, "materials": {"brick": 6, "steel": 4}, "upkeep_per_min": 12, "storage": 12,
+    "recipe": {"inputs": {"sand": 2, "coal": 1}, "outputs": {"glass": 2}, "cycle_sec": 30},
+    "color": [0.6, 0.85, 0.9], "height": 1.8,
+    "description": "Стекло для домов Богачей. Работают Служащие."
+  },
+  "orchard": {
+    "short": "Сад", "group": "raw", "chain": "soda", "unlock_tier": 2, "resource": "fruit",
+    "name": "Фруктовый сад", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 150, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"fruit": 3}, "cycle_sec": 20},
+    "color": [0.4, 0.7, 0.3], "height": 0.7,
+    "description": "Фрукты растут не в каждом регионе."
+  },
+  "bottling": {
+    "short": "Газировка", "group": "factory", "chain": "soda", "unlock_tier": 3,
+    "name": "Разливочный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 1,
+    "cost": 500, "materials": {"brick": 6, "steel": 2}, "upkeep_per_min": 8, "storage": 16,
+    "recipe": {"inputs": {"fruit": 3}, "outputs": {"soda": 3}, "cycle_sec": 12},
+    "color": [0.4, 0.6, 0.85], "height": 1.5,
+    "description": "Газировка для Служащих и Богачей."
+  },
+  "tobacco_farm": {
+    "short": "Табак", "group": "raw", "chain": "cigars", "unlock_tier": 3, "resource": "tobacco",
+    "name": "Табачная плантация", "size": [2, 2], "zone": "outer", "workers": 3, "workforce": 0,
+    "cost": 200, "materials": {"wood": 4}, "upkeep_per_min": 3, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"tobacco": 3}, "cycle_sec": 20},
+    "color": [0.45, 0.55, 0.25], "height": 0.6,
+    "description": "Табак растёт не в каждом регионе."
+  },
+  "cigar_factory": {
+    "short": "Сигары", "group": "factory", "chain": "cigars", "unlock_tier": 4,
+    "name": "Сигарная фабрика", "size": [2, 1], "zone": "outer", "workers": 5, "workforce": 2,
+    "cost": 900, "materials": {"brick": 8, "steel": 4}, "upkeep_per_min": 14, "storage": 12,
+    "recipe": {"inputs": {"tobacco": 3}, "outputs": {"cigars": 3}, "cycle_sec": 15},
+    "color": [0.55, 0.35, 0.25], "height": 1.6,
+    "description": "Сигары для Богачей. Работают Служащие."
+  }
+}

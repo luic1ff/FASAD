@@ -10,6 +10,7 @@ uniform float night = 1.0; // 0 by day, 1 at night: set by the day/night cycle
 uniform float on_chance = 0.55;
 uniform float glass_dim = 0.3; // unlit glass goes this dark at night
 uniform float windows = 1.0; // 0 for kits without windows (roads, cars)
+uniform bool period_road = false;
 
 varying vec3 world_pos;
 
@@ -23,6 +24,16 @@ void vertex() {
 
 void fragment() {
 	vec3 c = texture(albedo_tex, UV).rgb;
+	if (period_road) {
+		vec2 p = world_pos.xz * 8.0;
+		p.x += mod(floor(p.y), 2.0) * 0.5;
+		vec2 edge = min(fract(p), 1.0 - fract(p));
+		float joint = smoothstep(0.035, 0.09, min(edge.x, edge.y));
+		float grain = hash(floor(vec3(p.x, 0.0, p.y)));
+		vec3 stone = mix(vec3(0.025,0.03,0.028), vec3(0.085,0.095,0.08), joint) * (0.88 + grain * 0.22);
+		float curb = smoothstep(0.65,0.88, max(c.r,max(c.g,c.b)));
+		c = mix(stone,vec3(0.22,0.20,0.16),curb);
+	}
 	// Kit glass is blue with green clearly above red; lavender walls and pavements have g ~ r.
 	float window = smoothstep(0.05, 0.12, c.g - c.r) * step(c.g + 0.04, c.b) * windows;
 	vec3 cell = floor(world_pos * vec3(1.6, 1.4, 1.6));

@@ -8,10 +8,12 @@ extends RefCounted
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
+const Regions = preload("res://src/sim/regions.gd")
 
 # Keys allowed in another player's entries. Anything else is a fog-of-war leak.
 const PUBLIC_PLAYER_KEYS: Array[String] = ["player_id", "active"]
-const PUBLIC_BUILDING_KEYS: Array[String] = ["id", "type", "x", "y", "w", "h", "rot", "owner"]
+# level (town halls) and tier (houses) are seen from the street in «Регионы».
+const PUBLIC_BUILDING_KEYS: Array[String] = ["id", "type", "x", "y", "w", "h", "rot", "owner", "level", "tier"]
 const PUBLIC_TRUCK_KEYS: Array[String] = ["id", "owner", "x", "y"]
 # District keys: public census + the viewer's own my_* standing. Never another player's influence, jobs, heat or case.
 const DISTRICT_KEYS: Array[String] = [
@@ -26,6 +28,10 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	snap["tick"] = state.tick_number
 	snap["tick_rate"] = state.data.tick_rate
 	snap["viewer"] = viewer
+	snap["mode"] = state.mode
+	if state.is_regions(): # roads are laid by players: everyone sees them
+		snap["road_version"] = state.map.road_version
+		snap["roads"] = state.map.road_list()
 
 	var players: Array = []
 	for p in state.players:
@@ -35,7 +41,7 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			e["dirty"] = p.dirty
 			e["unlocked_tier"] = state.unlocked_tier(p.player_id)
 			e["dig_version"] = state.dig_version
-			e["dug"] = _dug_tiles(state, p.player_id) # your tunnels: nobody else ever gets them
+			e["dug"] = state.dug_tiles(p.player_id) # your tunnels: nobody else ever gets them
 			e["income_min"] = roundi(state.stat_last_minute(p.player_id, "sales"))
 			e["upkeep_min"] = roundi(state.stat_last_minute(p.player_id, "upkeep"))
 			e["wages_min"] = roundi(state.stat_last_minute(p.player_id, "wages"))
@@ -45,6 +51,8 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			e["trucks_total"] = state.trucks_of(p.player_id)
 			e["events"] = p.events.duplicate(true)
 			e["hq_id"] = p.hq_id
+			if state.is_regions():
+				_regions_private(state, p, e)
 		players.append(e)
 	snap["players"] = players
 
@@ -56,6 +64,13 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	var districts: Array = []
 	var cases: Array = []
 	for d in state.districts:
+		if state.is_regions(): # a region: your heat and case there; no city census
+			var re: Dictionary = {"index": d.index}
+			if viewer >= 0 and viewer < d.heat.size():
+				re["my_heat"] = snappedf(d.heat[viewer], 0.1)
+				re["my_case"] = {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer]}
+			districts.append(re)
+			continue
 		var demand: Dictionary = {}
 		var satisfaction: Dictionary = {}
 		var needs: Array[String] = state.district_needs(d)
@@ -90,9 +105,25 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	var buildings: Array = []
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.is_basement() and b.owner != viewer:
-			continue # a cellar is invisible to everyone but its owner
+		if (b.is_basement() or b.blueprint) and b.owner != viewer:
+			continue # a cellar (or a plan on paper) is invisible to everyone but its owner
 		var e: Dictionary = {"id": b.id, "type": b.type_id, "x": b.tile.x, "y": b.tile.y, "w": b.size.x, "h": b.size.y, "rot": b.rot, "owner": b.owner}
+		if state.is_regions():
+			if state.data.building_def(b.type_id).has("hall"):
+				e["level"] = b.level
+			elif Regions.is_house(state, b):
+				e["tier"] = b.tier
+		if b.owner == viewer and b.blueprint:
+			e["blueprint"] = true
+		if b.owner == viewer and state.is_regions() and Regions.is_house(state, b):
+			e["residents"] = snappedf(b.residents, 0.1)
+			e["happiness"] = snappedf(b.happiness, 0.01)
+			e["needs"] = b.needs.duplicate()
+			e["riot"] = b.riot
+			e["covered"] = b.covered
+			e["upgrade_block"] = Regions.upgrade_reason(state, b)
+		if b.owner == viewer and state.is_regions() and str(state.data.building_def(b.type_id).get("hall", "")) == "town":
+			e["upgrade_block"] = Regions.hall_upgrade_reason(state, b)
 		if b.owner == viewer:
 			e["stock"] = b.stock.duplicate()
 			e["incoming"] = b.reserved_in.duplicate()
@@ -139,10 +170,23 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	return snap
 
 
-# Tile indices (y * width + x) of the viewer's dug tiles.
-static func _dug_tiles(state: WorldStateScript, pid: int) -> Array:
-	var out: Array = []
-	for i in range(state.under_owner.size()):
-		if state.under_owner[i] == pid:
-			out.append(i)
-	return out
+# «Регионы», viewer only: goods in your storehouses per region, hands per tier, taxes.
+static func _regions_private(state: WorldStateScript, p: WorldStateScript.PlayerState, e: Dictionary) -> void:
+	var storage: Dictionary = {} # region -> {good: n}
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != p.player_id or b.under or not bool(state.data.building_def(b.type_id).get("storage_all", false)):
+			continue
+		var per: Dictionary = storage.get(b.district, {})
+		for g in b.stock.keys():
+			if b.stock_of(str(g)) > 0:
+				per[g] = int(per.get(g, 0)) + b.stock_of(str(g))
+		storage[b.district] = per
+	e["storage"] = storage
+	var wf: Array = []
+	for t in range(state.data.region_tier_count()):
+		wf.append([p.workforce[t], p.workforce_used[t]])
+	e["workforce"] = wf
+	e["taxes_min"] = roundi(state.stat_last_minute(p.player_id, "taxes"))
+	e["has_town"] = p.hq_id >= 0
+	e["economy"] = Regions.economy(state, p.player_id)

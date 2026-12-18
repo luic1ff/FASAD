@@ -35,7 +35,7 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 			continue
 		b.logistics_issue = ""
 		b.issue_good = ""
-		if b.paused or (b.under and not state.has_hatch(b)):
+		if b.paused or b.blueprint or (b.under and not state.has_hatch(b)):
 			continue
 		for good in data.requests_of(b.type_id):
 			var need: int = state.free_space(b, good)
@@ -66,13 +66,18 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 			if not waiting:
 				_set_issue(b, "no_trucks", good)
 			continue
-		_assign(state, _take_nearest(state, idle, source.access), source, b, good, amount)
+		var truck: WorldStateScript.TruckState = _take_nearest(state, idle, source.access)
+		if truck == null:
+			if not waiting:
+				_set_issue(b, "no_trucks", good)
+			continue
+		_assign(state, truck, source, b, good, amount)
 
 	# 2) push surplus to storage
 	var push_fraction: float = data.bal_f("push_fraction")
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != pid or data.is_storage(b.type_id) or b.access.x < 0:
+		if b.owner != pid or b.blueprint or data.is_storage(b.type_id) or b.access.x < 0:
 			continue
 		var threshold: int = maxi(min_load, ceili(float(data.storage_of(b.type_id)) * push_fraction))
 		for good in data.offers_of(b.type_id):
@@ -87,7 +92,9 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 			var amount: int = mini(mini(truck_cap, avail), state.free_space(dest, good))
 			if amount < min_load:
 				continue
-			_assign(state, _take_nearest(state, idle, b.access), b, dest, good, amount)
+			var truck2: WorldStateScript.TruckState = _take_nearest(state, idle, b.access)
+			if truck2 != null:
+				_assign(state, truck2, b, dest, good, amount)
 
 
 static func _set_issue(b: WorldStateScript.BuildingState, issue: String, good: String) -> void:
@@ -108,11 +115,13 @@ static func _best_source(state: WorldStateScript, dest: WorldStateScript.Buildin
 			continue
 		if b.net >= 0 and b.net == dest.net: # the same tunnels carry it, no truck needed
 			continue
+		if not state.map.same_network(b.access, dest.access): # no road between them (yet)
+			continue
 		if not data.offers_of(b.type_id).has(good):
 			continue
 		if dest_is_storage and data.is_storage(b.type_id):
 			continue
-		var score: int = state.map.road_distance(b.access, dest.access)
+		var score: int = state.map.path_length(b.access, dest.access) # by road, not as the crow flies
 		if b.available(good) < min_load:
 			score += 10000 # prefer a full load when one exists
 		if score < best_score:
@@ -136,25 +145,32 @@ static func _best_storage(state: WorldStateScript, src: WorldStateScript.Buildin
 	var min_load: int = state.data.bal_i("min_truck_load")
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != src.owner or not state.data.is_storage(b.type_id) or b.access.x < 0 or (b.net >= 0 and b.net == src.net):
+		if b.owner != src.owner or b.blueprint or not state.data.is_storage(b.type_id) or b.access.x < 0 or (b.net >= 0 and b.net == src.net):
 			continue
 		if state.free_space(b, good) < min_load:
 			continue
-		var dist: int = state.map.road_distance(src.access, b.access)
+		if not state.map.same_network(src.access, b.access):
+			continue
+		var dist: int = state.map.path_length(src.access, b.access) # the nearest storehouse by road
 		if dist < best_dist:
 			best_dist = dist
 			best = b
 	return best
 
 
+# Nearest idle truck that can drive to `target`; null if none can.
 static func _take_nearest(state: WorldStateScript, idle: Array[WorldStateScript.TruckState], target: Vector2i) -> WorldStateScript.TruckState:
-	var best_i: int = 0
+	var best_i: int = -1
 	var best_dist: int = 1 << 30
 	for i in range(idle.size()):
+		if not state.map.same_network(idle[i].tile, target):
+			continue
 		var d: int = state.map.road_distance(idle[i].tile, target)
 		if d < best_dist:
 			best_dist = d
 			best_i = i
+	if best_i < 0:
+		return null
 	var t: WorldStateScript.TruckState = idle[best_i]
 	idle.remove_at(best_i)
 	return t

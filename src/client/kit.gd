@@ -59,6 +59,11 @@ func _prepare(n: Node) -> void:
 	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
 		var mesh: Mesh = (n as MeshInstance3D).mesh
 		for i in range(mesh.get_surface_count()):
+			var surface: Material = mesh.surface_get_material(i)
+			if surface is ShaderMaterial and surface.resource_path.ends_with("/windows.tres"):
+				_window_materials[surface.resource_path] = surface
+			if surface != null and surface.resource_path.begins_with("res://assets/period/"):
+				continue
 			var mat: BaseMaterial3D = mesh.surface_get_material(i) as BaseMaterial3D
 			if mat == null or mat.albedo_texture == null:
 				continue
@@ -69,6 +74,8 @@ func _prepare(n: Node) -> void:
 				tex_path = variation
 			if not _window_materials.has(tex_path):
 				_window_materials[tex_path] = _colormap_material(load(tex_path) as Texture2D, not (visuals.get("no_window_kits", []) as Array).has(kit))
+				if kit == "roads":
+					(_window_materials[tex_path] as ShaderMaterial).set_shader_parameter("period_road", true)
 			if mesh is ArrayMesh:
 				(mesh as ArrayMesh).surface_set_material(i, _window_materials[tex_path])
 	for c in n.get_children():

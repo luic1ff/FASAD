@@ -1,0 +1,1371 @@
+extends Node3D
+# 3D view of the «Регионы» world (DESIGN.md §4.1): ground with forests, rivers and mineral deposits,
+# roads the players lay, buildings, trucks and the two radii of every town hall. Reads snapshots
+# from NetService and sends intents; the rules it shows for the build ghost are the sim's own
+# (src/sim/regions.gd) run on the snapshot. Stays empty and hidden until a regions match starts.
+
+signal selection_changed(tile: Vector2i)
+signal mode_changed(mode: String, building_id: String)
+signal snapshot_applied()
+
+const GameDataScript = preload("res://src/sim/game_data.gd")
+const CityMapScript = preload("res://src/sim/city_map.gd")
+const KitScript = preload("res://src/client/kit.gd")
+const Regions = preload("res://src/sim/regions.gd")
+const WATER_SHADER: Shader = preload("res://src/client/shaders/water.gdshader")
+
+const TILE: float = 2.0
+const WATER_Y: float = -0.35
+const CHUNK: int = 32
+const PLAYER_COLORS: Array[Color] = [
+	Color(0.85, 0.25, 0.2), Color(0.25, 0.5, 0.9), Color(0.3, 0.75, 0.35), Color(0.9, 0.75, 0.2),
+]
+
+@export var camera_rig_path: NodePath = NodePath("../CameraRig")
+
+var data: GameDataScript = null
+var map: CityMapScript = null
+var snapshot: Dictionary = {}
+var local_player_id: int = -1
+var ready_world: bool = false
+var mode: String = "select" # "select" | "build" | "road" | "demolish" | "found" | "move" | "copy" | "upgrade"
+var planning: bool = false # blueprints instead of buildings: placed free, built later
+var move_id: int = -1 # "move": the building picked up, -1 while choosing one
+var build_type: String = ""
+var selected_tile: Vector2i = Vector2i(-1, -1)
+var hovered_tile: Vector2i = Vector2i(-1, -1)
+var hover_block_reason: String = ""
+var hover_cost: int = 0
+var build_rot: int = -1
+var hover_rot: int = 0
+var halls: Array = [] # Regions hall entries from the snapshot
+
+var _kit: KitScript = null
+var _net: Node = null
+var _camera_rig: Node3D = null
+var _ui_blocked: bool = true
+var _road_version: int = -1
+var _buildings_by_tile: Dictionary = {}
+var _buildings_by_id: Dictionary = {}
+var _building_nodes: Dictionary = {} # id -> Node3D
+var _truck_nodes: Dictionary = {}
+var _truck_targets: Dictionary = {}
+var _roads_root: Node3D = null
+var _rings_root: Node3D = null
+var _rings_key: String = ""
+var _tree_chunks: Dictionary = {} # Vector2i chunk -> Array[MultiMeshInstance3D]
+var _tree_hidden: Dictionary = {} # tile -> true (under a building or a road)
+var _hover_box: MeshInstance3D = null
+var _select_box: MeshInstance3D = null
+var _ghost: Node3D = null
+var _ghost_type: String = ""
+var _ghost_mat: StandardMaterial3D = null
+var _ghost_ring: Node3D = null
+var _road_start: Vector2i = Vector2i(-1, -1)
+var _road_preview: MultiMeshInstance3D = null
+var _focused: bool = false
+var _labels: Array[Label3D] = []
+var _saved_cam: Dictionary = {}
+var ground_image: Image = null # one texel per tile: the minimap and the region map draw it
+var ground_texture: ImageTexture = null
+
+
+func _ready() -> void:
+	visible = false
+	_camera_rig = get_node_or_null(camera_rig_path) as Node3D
+	_net = get_node_or_null("/root/NetService")
+	if _net != null:
+		_net.connect("snapshot_received", apply_snapshot)
+		_net.connect("match_restarted", _on_match_restarted)
+		_net.connect("connection_status_changed", _on_connection_status)
+
+
+func is_active() -> bool:
+	return visible and ready_world
+
+
+# ---------------------------------------------------------------- world setup
+
+func _build_world() -> bool:
+	data = GameDataScript.new()
+	if not data.load_all(GameDataScript.MODE_REGIONS):
+		push_error("RegionView: failed to load data/*.json")
+		return false
+	map = CityMapScript.new()
+	if not map.setup_regions(data.city, (data.regions.get("deposits", {}) as Dictionary).keys()):
+		push_error("RegionView: world generation failed")
+		return false
+	_kit = KitScript.new()
+	if not _kit.load_visuals():
+		return false
+	_kit.night_windows = bool((_kit.visuals.get("night", {}) as Dictionary).get("enabled", false))
+	var ground: Node3D = Node3D.new()
+	ground.name = "Ground"
+	add_child(ground)
+	_build_ground(ground)
+	_build_water(ground)
+	_build_trees()
+	_build_deposit_stones(ground)
+	_build_mountains(ground)
+	_build_labels(ground)
+	_roads_root = Node3D.new()
+	_roads_root.name = "Roads"
+	add_child(_roads_root)
+	_rings_root = Node3D.new()
+	_rings_root.name = "Rings"
+	add_child(_rings_root)
+	_build_cursors()
+	ready_world = true
+	return true
+
+
+func tile_to_world(t: Vector2) -> Vector3:
+	return Vector3((t.x - float(map.width) * 0.5 + 0.5) * TILE, 0.0, (t.y - float(map.height) * 0.5 + 0.5) * TILE)
+
+
+func world_to_tile(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / TILE + float(map.width) * 0.5), floori(p.z / TILE + float(map.height) * 0.5))
+
+
+func rect_center(r: Rect2i) -> Vector3:
+	return tile_to_world(Vector2(r.position) + (Vector2(r.size) - Vector2.ONE) * 0.5)
+
+
+func _cfg() -> Dictionary:
+	return _kit.visuals.get("region_world", {})
+
+
+static func _col(arr: Array, fallback: Color = Color.WHITE) -> Color:
+	if arr.size() < 3:
+		return fallback
+	return Color(float(arr[0]), float(arr[1]), float(arr[2]), float(arr[3]) if arr.size() > 3 else 1.0)
+
+
+# One texture for the whole land: a texel per tile, coloured by region, woods and deposits; water
+# is transparent so the water sheet below shows through.
+func _build_ground(parent: Node3D) -> void:
+	var cfg: Dictionary = _cfg()
+	var land: Color = _col(cfg.get("land", []), Color(0.38, 0.45, 0.27))
+	var woods: Color = _col(cfg.get("forest_ground", []), Color(0.27, 0.36, 0.2))
+	var border: Color = _col(cfg.get("border", []), Color(0.24, 0.27, 0.18))
+	var tint_amp: float = float(cfg.get("region_tint", 0.06))
+	var dep_colors: Dictionary = {}
+	for k in (data.regions.get("deposits", {}) as Dictionary).keys():
+		dep_colors[str(k)] = _col(((data.regions["deposits"] as Dictionary)[k] as Dictionary).get("color", []), Color.GRAY)
+	var img: Image = Image.create(map.width, map.height, false, Image.FORMAT_RGBA8)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 77
+	var tints: Array[Color] = []
+	for r in range(map.district_count()):
+		tints.append(Color(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * tint_amp)
+	for y in range(map.height):
+		for x in range(map.width):
+			var t: Vector2i = Vector2i(x, y)
+			if map.is_mountain(t):
+				var rk: float = 0.42 + float(absi((x * 31 + y * 17) % 7)) * 0.012
+				img.set_pixel(x, y, Color(rk, rk * 0.95, rk * 0.88, 1.0))
+				continue
+			if not map.is_land(t):
+				img.set_pixel(x, y, Color(0.1, 0.16, 0.2, 0.0))
+				continue
+			var region: int = map.district_at(t)
+			var c: Color = woods if map.forest_at(t) else land
+			if region >= 0:
+				c = Color(c.r + tints[region].r, c.g + tints[region].g, c.b + tints[region].b)
+			var dep: String = map.deposit_at(t)
+			if dep != "":
+				c = dep_colors.get(dep, c)
+			for d in CityMapScript.DIRS: # a thin line: only the side with the higher region index draws it
+				var n: Vector2i = t + d
+				if map.is_land(n) and map.district_at(n) != region and region > map.district_at(n):
+					c = c.lerp(border, 0.6)
+					break
+			var shade: float = 1.0 + (float((x * 73856093) ^ (y * 19349663)) / 4294967296.0 - 0.25) * 0.05
+			img.set_pixel(x, y, Color(c.r * shade, c.g * shade, c.b * shade, 1.0))
+	var tex: ImageTexture = ImageTexture.create_from_image(img)
+	ground_image = img
+	ground_texture = tex
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.5
+	mat.roughness = 1.0
+	var plane: PlaneMesh = PlaneMesh.new()
+	plane.size = Vector2(float(map.width), float(map.height)) * TILE
+	plane.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = plane
+	mi.position = Vector3(0, -0.02, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	# Banks: a dark skirt under the land so the coast has an edge above the water.
+	var skirt_mat: StandardMaterial3D = StandardMaterial3D.new()
+	skirt_mat.albedo_color = Color(0.22, 0.2, 0.16)
+	var skirt: PlaneMesh = PlaneMesh.new()
+	skirt.size = plane.size
+	skirt.material = mat.duplicate()
+	((skirt.material) as StandardMaterial3D).albedo_color = Color(0.45, 0.4, 0.32)
+	var smi: MeshInstance3D = MeshInstance3D.new()
+	smi.mesh = skirt
+	smi.position = Vector3(0, -0.2, 0)
+	smi.scale = Vector3(1.0, 1.0, 1.0)
+	parent.add_child(smi)
+
+
+func _build_water(parent: Node3D) -> void:
+	var cfg: Dictionary = _kit.visuals.get("water", {})
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = WATER_SHADER
+	var col: Array = cfg.get("color", [0.06, 0.16, 0.24])
+	mat.set_shader_parameter("color", Color(float(col[0]), float(col[1]), float(col[2])))
+	for i in range(2):
+		var noise: FastNoiseLite = FastNoiseLite.new()
+		noise.seed = 1927 + i
+		noise.frequency = 0.02 + 0.015 * float(i)
+		noise.fractal_octaves = 3
+		var tex: NoiseTexture2D = NoiseTexture2D.new()
+		tex.width = 256
+		tex.height = 256
+		tex.seamless = true
+		tex.as_normal_map = true
+		tex.bump_strength = 2.5
+		tex.noise = noise
+		mat.set_shader_parameter("normal_a" if i == 0 else "normal_b", tex)
+	var plane: PlaneMesh = PlaneMesh.new()
+	plane.size = Vector2(float(map.width), float(map.height)) * TILE * 1.6
+	plane.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = plane
+	mi.position.y = WATER_Y
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+
+
+# Woods: chunks of multimeshed trees; a chunk is rebuilt when a building or road clears a tile.
+func _build_trees() -> void:
+	for cy in range(ceili(float(map.height) / CHUNK)):
+		for cx in range(ceili(float(map.width) / CHUNK)):
+			_rebuild_tree_chunk(Vector2i(cx, cy))
+
+
+func _rebuild_tree_chunk(c: Vector2i) -> void:
+	for mmi in _tree_chunks.get(c, []):
+		(mmi as Node).queue_free()
+	var cfg: Dictionary = _cfg()
+	var models: Array = cfg.get("tree_models", ["suburban/tree-large"])
+	var chance: float = float(cfg.get("tree_chance", 0.85))
+	var sc: Array = cfg.get("tree_scale", [1.6, 2.6])
+	var by_model: Dictionary = {}
+	for y in range(c.y * CHUNK, mini(map.height, (c.y + 1) * CHUNK)):
+		for x in range(c.x * CHUNK, mini(map.width, (c.x + 1) * CHUNK)):
+			var t: Vector2i = Vector2i(x, y)
+			if not map.forest_at(t) or _tree_hidden.has(t) or map.is_road(t):
+				continue
+			var h: int = absi((x * 92837111) ^ (y * 689287499))
+			if float(h % 1000) / 1000.0 > chance:
+				continue
+			var model: String = str(models[h % models.size()])
+			var s: float = lerpf(float(sc[0]), float(sc[1]), float((h >> 10) % 100) / 100.0)
+			var off: Vector3 = Vector3(float((h >> 4) % 100) / 100.0 - 0.5, 0, float((h >> 12) % 100) / 100.0 - 0.5) * TILE * 0.6
+			var xf: Transform3D = _kit.placed_xform(model, tile_to_world(Vector2(t)) + off, float(h % 360), s)
+			if not by_model.has(model):
+				by_model[model] = [] as Array[Transform3D]
+			(by_model[model] as Array[Transform3D]).append(xf)
+	var list: Array = []
+	for model in by_model.keys():
+		var before: int = get_child_count()
+		_kit.add_multimesh(self, str(model), by_model[model])
+		for i in range(before, get_child_count()):
+			list.append(get_child(i))
+	_tree_chunks[c] = list
+
+
+func _hide_trees_under(rect: Rect2i) -> void:
+	var dirty: Dictionary = {}
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var t: Vector2i = Vector2i(x, y)
+			if map.forest_at(t) and not _tree_hidden.has(t):
+				_tree_hidden[t] = true
+				dirty[Vector2i(x / CHUNK, y / CHUNK)] = true
+	for c in dirty.keys():
+		_rebuild_tree_chunk(c)
+
+
+# Mountains: one solid relief mesh over every mountain tile (two vertices per tile side). Height
+# grows with the distance to the foot (multi-source BFS), with noise for crags; the rim sinks to
+# the ground, the high ground turns to bare rock and snow.
+func _build_mountains(parent: Node3D) -> void:
+	var w: int = map.width
+	var hgt: int = map.height
+	var depth: PackedFloat32Array = PackedFloat32Array()
+	depth.resize(w * hgt)
+	var queue: Array[int] = []
+	var seen: PackedByteArray = PackedByteArray()
+	seen.resize(w * hgt)
+	for i in range(w * hgt):
+		var t: Vector2i = Vector2i(i % w, i / w)
+		if not map.is_mountain(t):
+			depth[i] = -0.8
+			continue
+		for d in CityMapScript.DIRS:
+			if not map.is_mountain(t + d):
+				depth[i] = 1.0
+				seen[i] = 1
+				queue.append(i)
+				break
+	var head: int = 0
+	while head < queue.size():
+		var c: int = queue[head]
+		head += 1
+		var ct: Vector2i = Vector2i(c % w, c / w)
+		for d2 in CityMapScript.DIRS:
+			var n: Vector2i = ct + d2
+			if map.is_mountain(n) and seen[n.y * w + n.x] == 0:
+				seen[n.y * w + n.x] = 1
+				depth[n.y * w + n.x] = depth[c] + 1.0
+				queue.append(n.y * w + n.x)
+	var noise: FastNoiseLite = FastNoiseLite.new()
+	noise.seed = 4242
+	noise.frequency = 0.09
+	noise.fractal_octaves = 4
+	var gw: int = w * 2 + 1 # vertex grid: corners and mid-points of every tile side
+	var index_of: Dictionary = {}
+	var verts: PackedVector3Array = PackedVector3Array()
+	var cols: PackedColorArray = PackedColorArray()
+	var idx: PackedInt32Array = PackedInt32Array()
+	var rock: Color = Color(0.42, 0.38, 0.33)
+	var rock2: Color = Color(0.3, 0.28, 0.26)
+	var foot: Color = Color(0.4, 0.43, 0.3)
+	var snow: Color = Color(0.94, 0.95, 0.98)
+	for ty in range(hgt):
+		for tx in range(w):
+			if not map.is_mountain(Vector2i(tx, ty)):
+				continue
+			for sy in range(2):
+				for sx in range(2):
+					var corners: Array[int] = []
+					for k in [[0, 0], [1, 0], [1, 1], [0, 1]]:
+						var gi: int = tx * 2 + sx + int(k[0])
+						var gj: int = ty * 2 + sy + int(k[1])
+						var key: int = gj * gw + gi
+						if not index_of.has(key):
+							index_of[key] = verts.size()
+							var v: float = _vertex_depth(depth, w, hgt, gi, gj)
+							var px: float = float(gi) * 0.5
+							var py: float = float(gj) * 0.5
+							var up: float = clampf(v, 0.0, 7.0)
+							var crag: float = noise.get_noise_2d(px * 4.0, py * 4.0)
+							var h: float = pow(up, 0.85) * 1.7 + crag * 1.5 * minf(1.0, up) + (0.0 if up > 0.0 else -0.15)
+							h = maxf(-0.15, h)
+							verts.append(Vector3((px - float(w) * 0.5) * TILE, h, (py - float(hgt) * 0.5) * TILE))
+							var col: Color = foot.lerp(rock, clampf(h / 3.0, 0.0, 1.0)).lerp(rock2, clampf(crag * 0.8 + 0.3, 0.0, 1.0) * clampf(h / 6.0, 0.0, 1.0))
+							if h > 9.0:
+								col = col.lerp(snow, clampf((h - 9.0) / 2.0, 0.0, 1.0))
+							cols.append(col)
+						corners.append(int(index_of[key]))
+					idx.append_array(PackedInt32Array([corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]))
+	if verts.is_empty():
+		return
+	var normals: PackedVector3Array = PackedVector3Array()
+	normals.resize(verts.size())
+	for f in range(0, idx.size(), 3):
+		var a: Vector3 = verts[idx[f]]
+		var b: Vector3 = verts[idx[f + 1]]
+		var c2: Vector3 = verts[idx[f + 2]]
+		var fn: Vector3 = (c2 - a).cross(b - a)
+		normals[idx[f]] += fn
+		normals[idx[f + 1]] += fn
+		normals[idx[f + 2]] += fn
+	for n2 in range(normals.size()):
+		normals[n2] = normals[n2].normalized() if normals[n2].length_squared() > 0.0 else Vector3.UP
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true # the colours above are picked like the ground texture's, in sRGB
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mi)
+
+
+# Mean depth of the tiles that touch grid point (gi, gj) on the half-tile grid.
+static func _vertex_depth(depth: PackedFloat32Array, w: int, hgt: int, gi: int, gj: int) -> float:
+	var x0: int = gi / 2 - 1 if gi % 2 == 0 else gi / 2
+	var y0: int = gj / 2 - 1 if gj % 2 == 0 else gj / 2
+	var sum: float = 0.0
+	var n: int = 0
+	for y in range(y0, gj / 2 + 1):
+		for x in range(x0, gi / 2 + 1):
+			if x >= 0 and y >= 0 and x < w and y < hgt:
+				sum += depth[y * w + x]
+				n += 1
+	return sum / float(maxi(1, n))
+
+
+func _build_deposit_stones(parent: Node3D) -> void:
+	var by_kind: Dictionary = {}
+	for y in range(map.height):
+		for x in range(map.width):
+			var dep: String = map.deposit_at(Vector2i(x, y))
+			if dep == "":
+				continue
+			var h: int = absi((x * 92837111) ^ (y * 689287499))
+			if h % 3 != 0:
+				continue
+			var pos: Vector3 = tile_to_world(Vector2(x, y)) + Vector3(float(h % 7) / 7.0 - 0.5, 0.12, float((h >> 5) % 7) / 7.0 - 0.5)
+			if not by_kind.has(dep):
+				by_kind[dep] = [] as Array[Transform3D]
+			(by_kind[dep] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, float(h % 90)), pos))
+	for dep in by_kind.keys():
+		var c: Color = _col(((data.regions.get("deposits", {}) as Dictionary).get(dep, {}) as Dictionary).get("color", []), Color.GRAY)
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = c.lightened(0.12)
+		mat.roughness = 0.9
+		var mesh: BoxMesh = BoxMesh.new()
+		mesh.size = Vector3(0.7, 0.28, 0.5)
+		mesh.material = mat
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		var xforms: Array[Transform3D] = by_kind[dep]
+		mm.instance_count = xforms.size()
+		for i in range(xforms.size()):
+			mm.set_instance_transform(i, xforms[i])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		parent.add_child(mmi)
+
+
+func _build_labels(parent: Node3D) -> void:
+	for i in range(map.district_count()):
+		var l: Label3D = Label3D.new()
+		l.text = map.district_names[i].to_upper()
+		l.font_size = 260
+		l.outline_size = 60
+		l.pixel_size = 0.02
+		l.modulate = Color(1.0, 0.93, 0.78, 0.55)
+		l.outline_modulate = Color(0, 0, 0, 0.5)
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.position = tile_to_world(map.district_center(i)) + Vector3(0, 30, 0)
+		parent.add_child(l)
+		_labels.append(l)
+
+
+func _build_cursors() -> void:
+	_hover_box = _box(Vector3(TILE * 0.96, 0.06, TILE * 0.96), Color(1, 1, 1, 0.3))
+	_hover_box.visible = false
+	_select_box = _box(Vector3(TILE, 0.08, TILE), Color(1.0, 0.85, 0.3, 0.6))
+	_select_box.visible = false
+	_ghost_mat = StandardMaterial3D.new()
+	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost_mat.albedo_color = Color(0.3, 0.9, 0.4, 0.45)
+
+
+func _box(size: Vector3, color: Color) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if color.a < 1.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
+	mat.roughness = 0.9
+	mi.material_override = mat
+	add_child(mi)
+	return mi
+
+
+# A flat ring on the ground: radius in tiles, around a world position.
+func _ring(center: Vector3, radius_tiles: float, color: Color, width: float) -> MeshInstance3D:
+	var torus: TorusMesh = TorusMesh.new()
+	var r: float = radius_tiles * TILE
+	torus.inner_radius = maxf(0.1, r - width * 0.5)
+	torus.outer_radius = r + width * 0.5
+	torus.rings = 96
+	torus.ring_segments = 4
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	torus.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = torus
+	mi.scale = Vector3(1.0, 0.04, 1.0)
+	mi.position = center + Vector3(0, 0.15, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+# ---------------------------------------------------------------- snapshot
+
+func apply_snapshot(snap: Dictionary) -> void:
+	if str(snap.get("mode", "city")) != "regions":
+		return
+	if not ready_world:
+		if not _build_world():
+			return
+	if not visible:
+		_enter()
+	snapshot = snap
+	if _net != null:
+		local_player_id = int(_net.get("local_player_id"))
+	var rv: int = int(snap.get("road_version", 0))
+	if rv != _road_version:
+		var list: PackedInt32Array = snap.get("roads", PackedInt32Array())
+		map.apply_road_list(list, rv)
+		_road_version = rv
+		_rebuild_roads()
+	halls.clear()
+	_buildings_by_tile.clear()
+	_buildings_by_id.clear()
+	var seen: Dictionary = {}
+	for e_var in snap.get("buildings", []):
+		var e: Dictionary = e_var
+		var id: int = int(e["id"])
+		_buildings_by_id[id] = e
+		if str(e.get("layer", "")) == "basement":
+			continue
+		seen[id] = true
+		var r: Rect2i = Rect2i(int(e["x"]), int(e["y"]), int(e.get("w", 1)), int(e.get("h", 1)))
+		for ty in range(r.position.y, r.end.y):
+			for tx in range(r.position.x, r.end.x):
+				_buildings_by_tile[Vector2i(tx, ty)] = e
+		if data.building_def(str(e["type"])).has("hall"):
+			halls.append(Regions.hall_entry(data, str(e["type"]), int(e["owner"]), int(e.get("level", 1)), r))
+		var look: String = "%s/%d/%d/%s/%d,%d,%d" % [str(e["type"]), int(e.get("tier", 0)), int(e.get("level", 1)), str(e.get("blueprint", false)), int(e["x"]), int(e["y"]), int(e.get("rot", 0))]
+		if _building_nodes.has(id) and str((_building_nodes[id] as Node3D).get_meta("look", "")) != look:
+			(_building_nodes[id] as Node3D).queue_free()
+			_building_nodes.erase(id)
+		if not _building_nodes.has(id):
+			var node: Node3D = _create_building_node(e)
+			node.set_meta("look", look)
+			_building_nodes[id] = node
+			_hide_trees_under(r)
+		_update_status(_building_nodes[id], e)
+	for id_var in _building_nodes.keys():
+		if not seen.has(id_var):
+			(_building_nodes[id_var] as Node3D).queue_free()
+			_building_nodes.erase(id_var)
+	_refresh_trucks(snap.get("trucks", []))
+	_refresh_rings()
+	if not _focused and local_player_id >= 0:
+		var me: Dictionary = my_player()
+		var hq: Dictionary = _buildings_by_id.get(int(me.get("hq_id", -1)), {})
+		var at: Vector2i = map.start_tiles[local_player_id % map.start_tiles.size()]
+		if not hq.is_empty():
+			at = Vector2i(int(hq["x"]), int(hq["y"]))
+		focus_tile(at)
+		_focused = true
+	if local_player_id >= 0 and not bool(my_player().get("has_town", true)) and mode != "found":
+		set_mode("found", "town_hall")
+	elif mode == "found" and bool(my_player().get("has_town", false)):
+		set_mode("select", "")
+	snapshot_applied.emit()
+
+
+func _enter() -> void:
+	visible = true
+	if _camera_rig != null:
+		_saved_cam = {"max_zoom": _camera_rig.get("max_zoom"), "bmin": _camera_rig.get("bounds_min"), "bmax": _camera_rig.get("bounds_max")}
+		_camera_rig.set("max_zoom", float(_cfg().get("max_zoom", 700.0)))
+		var half: Vector2 = Vector2(float(map.width), float(map.height)) * TILE * 0.5
+		_camera_rig.call("set_bounds", -half, half)
+		var cam: Camera3D = _camera_rig.call("get_camera")
+		if cam != null:
+			cam.far = float(_cfg().get("camera_far", 2600.0))
+
+
+func _leave() -> void:
+	visible = false
+	if _camera_rig != null and not _saved_cam.is_empty():
+		_camera_rig.set("max_zoom", float(_saved_cam["max_zoom"]))
+		_camera_rig.call("set_bounds", _saved_cam["bmin"], _saved_cam["bmax"])
+		var cam: Camera3D = _camera_rig.call("get_camera")
+		if cam != null:
+			cam.far = 800.0
+		_saved_cam = {}
+
+
+func _on_connection_status(_text: String, connected: bool, _hosting: bool, _player_id: int) -> void:
+	if not connected:
+		_clear_match()
+		_leave()
+
+
+func _on_match_restarted() -> void:
+	_clear_match()
+
+
+func _clear_match() -> void:
+	for n in _building_nodes.values():
+		(n as Node3D).queue_free()
+	for n2 in _truck_nodes.values():
+		(n2 as Node3D).queue_free()
+	_building_nodes.clear()
+	_truck_nodes.clear()
+	_truck_targets.clear()
+	_buildings_by_id.clear()
+	_buildings_by_tile.clear()
+	halls.clear()
+	snapshot = {}
+	_focused = false
+	_rings_key = ""
+	_road_version = -1
+	if ready_world:
+		map.apply_road_list(PackedInt32Array(), 0)
+		_rebuild_roads()
+		_tree_hidden.clear()
+		_build_trees()
+		for c in _rings_root.get_children():
+			c.queue_free()
+		set_mode("select", "")
+		select_tile(Vector2i(-1, -1))
+
+
+func _create_building_node(e: Dictionary) -> Node3D:
+	var type_id: String = str(e["type"])
+	var rect: Rect2i = Rect2i(int(e["x"]), int(e["y"]), int(e.get("w", 1)), int(e.get("h", 1)))
+	var root: Node3D = Node3D.new()
+	root.position = rect_center(rect)
+	add_child(root)
+	var art: Node3D = _art(type_id, int(e.get("tier", 0)))
+	art.rotation.y = KitScript.facing_rotation(CityMapScript.DIRS[clampi(int(e.get("rot", 0)), 0, 3)])
+	if type_id == "town_hall":
+		art.scale = Vector3.ONE * (1.0 + 0.12 * float(int(e.get("level", 1)) - 1))
+	root.add_child(art)
+	if bool(e.get("blueprint", false)): # a plan on paper: translucent blue, no flag or kerb
+		var bp: StandardMaterial3D = StandardMaterial3D.new()
+		bp.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bp.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bp.albedo_color = Color(0.45, 0.7, 1.0, 0.38)
+		_apply_material(art, bp)
+		var tag: Label3D = Label3D.new()
+		tag.name = "Status"
+		tag.text = "проект"
+		tag.font_size = 40
+		tag.outline_size = 10
+		tag.pixel_size = 0.01
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.modulate = Color(0.6, 0.8, 1.0)
+		tag.position = Vector3(0, float(art.get_meta("height", 1.0)) + 0.8, 0)
+		root.add_child(tag)
+		return root
+	var owner_color: Color = PLAYER_COLORS[int(e["owner"]) % PLAYER_COLORS.size()]
+	var roof_y: float = float(art.get_meta("height", 1.0))
+	if data.building_def(type_id).has("hall"): # a flag over every town hall, seen from far away
+		var pole: MeshInstance3D = MeshInstance3D.new()
+		var pm: BoxMesh = BoxMesh.new()
+		pm.size = Vector3(0.08, 2.4, 0.08)
+		pole.mesh = pm
+		pole.position = Vector3(0, roof_y + 1.2, 0)
+		root.add_child(pole)
+		var flag: MeshInstance3D = MeshInstance3D.new()
+		var fm: BoxMesh = BoxMesh.new()
+		fm.size = Vector3(0.9, 0.55, 0.04)
+		flag.mesh = fm
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = owner_color
+		mat.emission_enabled = true
+		mat.emission = owner_color * 0.4
+		flag.material_override = mat
+		flag.position = Vector3(0.47, roof_y + 2.1, 0)
+		root.add_child(flag)
+	else: # a thin kerb in the owner's colour
+		var kerb: MeshInstance3D = MeshInstance3D.new()
+		var km: BoxMesh = BoxMesh.new()
+		km.size = Vector3(TILE * float(rect.size.x) - 0.1, 0.05, TILE * float(rect.size.y) - 0.1)
+		kerb.mesh = km
+		var kmat: StandardMaterial3D = StandardMaterial3D.new()
+		kmat.albedo_color = owner_color.darkened(0.2)
+		kerb.material_override = kmat
+		kerb.position.y = 0.01
+		root.add_child(kerb)
+	var icon: Label3D = Label3D.new()
+	icon.name = "Status"
+	icon.font_size = 44
+	icon.outline_size = 10
+	icon.pixel_size = 0.01
+	icon.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	icon.no_depth_test = true
+	icon.position = Vector3(0, roof_y + 1.2, 0)
+	icon.visible = false
+	root.add_child(icon)
+	return root
+
+
+func _art(type_id: String, tier: int) -> Node3D:
+	if bool(data.building_def(type_id).get("house", false)):
+		var looks: Array = _kit.visuals.get("region_houses", [])
+		if not looks.is_empty():
+			return _kit.build_spec(looks[clampi(tier, 0, looks.size() - 1)])
+	if not _kit.building_spec(type_id).is_empty():
+		return _kit.build_building(type_id)
+	# No art yet: a plain block in the building's colour.
+	var holder: Node3D = Node3D.new()
+	var def: Dictionary = data.building_def(type_id)
+	var size: Vector2i = data.building_size(type_id)
+	var h: float = float(def.get("height", 1.0))
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var m: BoxMesh = BoxMesh.new()
+	m.size = Vector3(float(size.x) * TILE * 0.85, h, float(size.y) * TILE * 0.85)
+	mi.mesh = m
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = _col(def.get("color", []), Color.GRAY)
+	mi.material_override = mat
+	mi.position.y = h * 0.5
+	holder.add_child(mi)
+	holder.set_meta("height", h)
+	return holder
+
+
+const STATUS_WORDS: Dictionary = {
+	"riot": "БУНТ", "no_market": "нет рынка", "no_workers": "нет рук", "no_input": "нет сырья",
+	"output_full": "склад полон", "paused": "пауза", "sealed": "опечатано",
+}
+
+
+func _update_status(node: Node3D, e: Dictionary) -> void:
+	var icon: Label3D = node.get_node_or_null("Status") as Label3D
+	if icon == null:
+		return
+	var status: String = str(e.get("status", "ok"))
+	icon.visible = e.has("status") and STATUS_WORDS.has(status)
+	if icon.visible:
+		icon.text = str(STATUS_WORDS[status])
+		icon.modulate = Color(1.0, 0.4, 0.3) if status in ["riot", "no_market", "no_workers"] else Color(1.0, 0.8, 0.4)
+
+
+func _refresh_trucks(list: Array) -> void:
+	var seen: Dictionary = {}
+	for t_var in list:
+		var t: Dictionary = t_var
+		var id: int = int(t["id"])
+		seen[id] = true
+		var target: Vector3 = tile_to_world(Vector2(float(t["x"]), float(t["y"])))
+		if not _truck_nodes.has(id):
+			var node: Node3D = _kit.vehicle(_kit.visuals.get("truck", {}))
+			var crate: MeshInstance3D = MeshInstance3D.new()
+			var cm: BoxMesh = BoxMesh.new()
+			cm.size = Vector3(0.36, 0.2, 0.3)
+			crate.mesh = cm
+			var mat: StandardMaterial3D = StandardMaterial3D.new()
+			mat.albedo_color = PLAYER_COLORS[int(t["owner"]) % PLAYER_COLORS.size()]
+			crate.material_override = mat
+			crate.position = Vector3(0, float(node.get_meta("height", 0.5)) + 0.1, -0.22)
+			node.add_child(crate)
+			add_child(node)
+			node.position = target
+			_truck_nodes[id] = node
+		_truck_targets[id] = target
+	for id_var in _truck_nodes.keys():
+		if not seen.has(id_var):
+			(_truck_nodes[id_var] as Node3D).queue_free()
+			_truck_nodes.erase(id_var)
+			_truck_targets.erase(id_var)
+
+
+func _rebuild_roads() -> void:
+	for c in _roads_root.get_children():
+		c.queue_free()
+	var pieces: Dictionary = _kit.visuals.get("roads", {})
+	var by_piece: Dictionary = {}
+	var s: float = _kit.kit_scale()
+	var bridge_xf: Array[Transform3D] = []
+	var list: PackedInt32Array = map.road_list()
+	var dirty: Dictionary = {}
+	for v in list:
+		var idx: int = v >> 3
+		var t: Vector2i = Vector2i(idx % map.width, idx / map.width)
+		if map.forest_at(t) and not _tree_hidden.has(t):
+			_tree_hidden[t] = true
+			dirty[Vector2i(t.x / CHUNK, t.y / CHUNK)] = true
+		var mask: int = 0
+		for i in range(4):
+			if map.is_road(t + CityMapScript.DIRS[i]):
+				mask |= [1, 2, 4, 8][i]
+		var kind: String = "single"
+		match [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4][mask]:
+			1:
+				kind = "end"
+			2:
+				kind = "straight" if mask == 5 or mask == 10 else "bend"
+			3:
+				kind = "t"
+			4:
+				kind = "cross"
+		var base: int = int({"straight": 10, "end": 2, "bend": 12, "t": 14, "cross": 15, "single": 0}[kind])
+		var turns: int = 0
+		while turns < 4 and base != mask and kind != "single" and kind != "cross":
+			base = _rotate_mask(base)
+			turns += 1
+		var model: String = str(pieces.get(kind, "roads/road-square"))
+		if not by_piece.has(model):
+			by_piece[model] = [] as Array[Transform3D]
+		(by_piece[model] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, float(turns) * PI * 0.5).scaled(Vector3.ONE * s), tile_to_world(Vector2(t)) + Vector3(0, 0.01, 0)))
+		if map.is_bridge(t):
+			bridge_xf.append(Transform3D(Basis.IDENTITY, tile_to_world(Vector2(t)) + Vector3(0, -0.2, 0)))
+	for model in by_piece.keys():
+		_kit.add_multimesh(_roads_root, str(model), by_piece[model])
+	if not bridge_xf.is_empty():
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = Color(0.4, 0.33, 0.25)
+		var mesh: BoxMesh = BoxMesh.new()
+		mesh.size = Vector3(TILE, 0.4, TILE)
+		mesh.material = mat
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = bridge_xf.size()
+		for i in range(bridge_xf.size()):
+			mm.set_instance_transform(i, bridge_xf[i])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		_roads_root.add_child(mmi)
+	for c2 in dirty.keys():
+		_rebuild_tree_chunk(c2)
+
+
+static func _rotate_mask(m: int) -> int:
+	var out: int = 0
+	if m & 2:
+		out |= 1
+	if m & 1:
+		out |= 8
+	if m & 8:
+		out |= 4
+	if m & 4:
+		out |= 2
+	return out
+
+
+# Radii are shown only while building (every town hall's rings and your services' reach) or for the
+# selected building that has one (a town hall, a market...). Otherwise the ground stays clean.
+func _refresh_rings() -> void:
+	var sel: Dictionary = building_at(selected_tile) if map != null and map.in_bounds(selected_tile) else {}
+	var building: bool = mode in ["build", "found", "road"]
+	var key: String = "%s|%s|%s" % [str(halls), mode if building else "", str(sel.get("id", -1)) + str(sel.get("level", 0))]
+	if key == _rings_key:
+		return
+	_rings_key = key
+	for c in _rings_root.get_children():
+		c.queue_free()
+	var cfg: Dictionary = _cfg()
+	var c_in: Color = _col(cfg.get("ring_inner", []), Color(1, 0.85, 0.45, 0.85))
+	var c_out: Color = _col(cfg.get("ring_outer", []), Color(0.95, 0.9, 0.75, 0.45))
+	var c_svc: Color = Color(0.55, 0.85, 1.0, 0.7)
+	if building:
+		for h_var in halls:
+			var h: Dictionary = h_var
+			var center: Vector3 = tile_to_world(Vector2(float(h["cx"]), float(h["cy"])))
+			if int(h["owner"]) == local_player_id:
+				_rings_root.add_child(_ring(center, float(h["r_in"]), c_in, 0.35))
+				_rings_root.add_child(_ring(center, float(h["r_out"]), c_out, 0.3))
+			else:
+				var pc: Color = PLAYER_COLORS[int(h["owner"]) % PLAYER_COLORS.size()]
+				_rings_root.add_child(_ring(center, float(h["r_out"]), Color(pc, 0.6), 0.4))
+		if mode == "build" and (bool(data.building_def(build_type).get("house", false)) or data.building_def(build_type).has("service")):
+			for e_var in _buildings_by_id.values(): # where houses will be served
+				var e: Dictionary = e_var
+				var svc: Dictionary = data.building_def(str(e["type"])).get("service", {})
+				if int(e["owner"]) == local_player_id and not svc.is_empty():
+					_rings_root.add_child(_ring(rect_center(Rect2i(int(e["x"]), int(e["y"]), int(e.get("w", 1)), int(e.get("h", 1)))), float(svc.get("radius", 6)), Color(c_svc, 0.45), 0.25))
+		return
+	if sel.is_empty():
+		return
+	var def: Dictionary = data.building_def(str(sel["type"]))
+	var rect: Rect2i = Rect2i(int(sel["x"]), int(sel["y"]), int(sel.get("w", 1)), int(sel.get("h", 1)))
+	if def.has("hall"):
+		var r: Vector2 = Regions.hall_radii(data, str(sel["type"]), int(sel.get("level", 1)))
+		var own: bool = int(sel["owner"]) == local_player_id
+		var pc2: Color = PLAYER_COLORS[int(sel["owner"]) % PLAYER_COLORS.size()]
+		_rings_root.add_child(_ring(rect_center(rect), r.x, c_in if own else Color(pc2, 0.5), 0.35))
+		_rings_root.add_child(_ring(rect_center(rect), r.y, c_out if own else Color(pc2, 0.7), 0.3))
+	elif def.has("service"):
+		_rings_root.add_child(_ring(rect_center(rect), float((def["service"] as Dictionary).get("radius", 6)), c_svc, 0.3))
+
+
+# ---------------------------------------------------------------- per frame
+
+func _process(delta: float) -> void:
+	if not is_active():
+		return
+	if not _ui_blocked:
+		if _road_start.x >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_road_start = Vector2i(-1, -1)
+			_show_road_preview([])
+		if get_viewport().gui_get_hovered_control() == null:
+			_update_hover(get_viewport().get_mouse_position())
+		elif hovered_tile.x >= 0:
+			_clear_hover()
+	var k: float = clampf(delta * 12.0, 0.0, 1.0)
+	for id_var in _truck_nodes.keys():
+		var node: Node3D = _truck_nodes[id_var]
+		var target: Vector3 = _truck_targets.get(id_var, node.position)
+		var move: Vector3 = target - node.position
+		if move.length_squared() > 0.0004:
+			node.rotation.y = lerp_angle(node.rotation.y, atan2(move.x, move.z), k)
+		node.position = node.position.lerp(target, k)
+	var zoom: float = float(_camera_rig.get("_current_zoom")) if _camera_rig != null else 100.0
+	for l in _labels:
+		l.visible = zoom > 140.0
+
+
+func _clear_hover() -> void:
+	hovered_tile = Vector2i(-1, -1)
+	hover_block_reason = ""
+	hover_cost = 0
+	_hover_box.visible = false
+	if _ghost != null:
+		_ghost.visible = false
+	if _ghost_ring != null:
+		_ghost_ring.visible = false
+
+
+func _update_hover(mouse: Vector2) -> void:
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var origin: Vector3 = cam.project_ray_origin(mouse)
+	var dir: Vector3 = cam.project_ray_normal(mouse)
+	if absf(dir.y) < 0.0001:
+		_clear_hover()
+		return
+	var t: float = -origin.y / dir.y
+	if t < 0.0:
+		_clear_hover()
+		return
+	var tile: Vector2i = world_to_tile(origin + dir * t)
+	if not map.in_bounds(tile):
+		_clear_hover()
+		return
+	hovered_tile = tile
+	_hover_box.visible = mode in ["select", "demolish", "road", "copy", "upgrade"] or (mode == "move" and move_id < 0)
+	_hover_box.position = tile_to_world(Vector2(tile)) + Vector3(0, 0.08, 0)
+	hover_block_reason = ""
+	hover_cost = 0
+	match mode:
+		"build", "found":
+			var type_id: String = build_type
+			var rot: int = build_rot
+			if rot < 0:
+				rot = _auto_rotation(type_id, tile)
+				if rot < 0:
+					rot = maxi(0, hover_rot)
+			if mode == "found":
+				rot = 0
+			hover_rot = rot
+			hover_block_reason = found_reason(tile) if mode == "found" else build_reason(type_id, tile, rot)
+			hover_cost = roundi(float(data.building_def(type_id).get("cost", 0)))
+			_ensure_ghost(type_id)
+			var rect: Rect2i = map.footprint(tile, data.building_size(type_id), rot)
+			_ghost.visible = true
+			_ghost.position = rect_center(rect) + Vector3(0, 0.02, 0)
+			_ghost.rotation.y = KitScript.facing_rotation(CityMapScript.DIRS[rot])
+			_ghost_mat.albedo_color = (Color(0.45, 0.7, 1.0, 0.5) if planning and mode == "build" else Color(0.3, 0.9, 0.4, 0.5)) if hover_block_reason == "" else Color(0.95, 0.25, 0.2, 0.5)
+			_update_ghost_ring(type_id, rect)
+		"move":
+			if move_id < 0:
+				var pick: Dictionary = building_at(tile)
+				hover_block_reason = "" if not pick.is_empty() and int(pick["owner"]) == local_player_id and not data.building_def(str(pick["type"])).has("hall") else "кликните по своему зданию (кроме ратуши)"
+			else:
+				var mb: Dictionary = _buildings_by_id.get(move_id, {})
+				if mb.is_empty():
+					set_mode("select", "")
+					return
+				var mtype: String = str(mb["type"])
+				var mrot: int = build_rot if build_rot >= 0 else int(mb.get("rot", 0))
+				hover_rot = mrot
+				hover_block_reason = move_reason(mb, tile, mrot)
+				_ensure_ghost(mtype)
+				var mrect: Rect2i = map.footprint(tile, data.building_size(mtype), mrot)
+				_ghost.visible = true
+				_ghost.position = rect_center(mrect) + Vector3(0, 0.02, 0)
+				_ghost.rotation.y = KitScript.facing_rotation(CityMapScript.DIRS[mrot])
+				_ghost_mat.albedo_color = Color(0.95, 0.8, 0.35, 0.5) if hover_block_reason == "" else Color(0.95, 0.25, 0.2, 0.5)
+		"copy":
+			var cb: Dictionary = building_at(tile)
+			hover_block_reason = "" if not cb.is_empty() and int(cb["owner"]) == local_player_id and bool(data.building_def(str(cb["type"])).get("buildable", true)) else "кликните по своему зданию, чтобы строить такое же"
+		"upgrade":
+			var ub: Dictionary = building_at(tile)
+			if ub.is_empty() or int(ub["owner"]) != local_player_id or not ub.has("upgrade_block"):
+				hover_block_reason = "кликните по своему дому или ратуше"
+			else:
+				hover_block_reason = str(ub.get("upgrade_block", ""))
+		"road":
+			if _road_start.x >= 0:
+				var path: Array[Vector2i] = Regions.road_path(_road_start, tile)
+				hover_cost = 0
+				var fine: Array[Vector2i] = []
+				for p in path:
+					if map.is_road(p):
+						continue
+					var why: String = Regions.road_tile_reason(map, p)
+					if why == "" and _buildings_by_tile.has(p):
+						why = "на пути здание"
+					if why != "":
+						hover_block_reason = why
+						break
+					hover_cost += Regions.road_tile_cost(data, map, p)
+					fine.append(p)
+				_show_road_preview(fine)
+			else:
+				hover_block_reason = Regions.road_tile_reason(map, tile)
+				if hover_block_reason == "" and _buildings_by_tile.has(tile):
+					hover_block_reason = "здесь здание"
+				hover_cost = Regions.road_tile_cost(data, map, tile) if hover_block_reason == "" else 0
+
+
+func _ensure_ghost(type_id: String) -> void:
+	if _ghost != null and _ghost_type == type_id:
+		return
+	if _ghost != null:
+		_ghost.queue_free()
+	_ghost = _art(type_id, 0)
+	_ghost_type = type_id
+	_apply_material(_ghost, _ghost_mat)
+	add_child(_ghost)
+
+
+func _update_ghost_ring(type_id: String, rect: Rect2i) -> void:
+	if _ghost_ring != null:
+		_ghost_ring.queue_free()
+		_ghost_ring = null
+	var def: Dictionary = data.building_def(type_id)
+	if not def.has("hall") and not def.has("service"):
+		return
+	_ghost_ring = Node3D.new()
+	add_child(_ghost_ring)
+	var c: Vector3 = rect_center(rect)
+	if def.has("hall"):
+		var r: Vector2 = Regions.hall_radii(data, type_id, 1)
+		_ghost_ring.add_child(_ring(c, r.x, Color(1, 0.85, 0.45, 0.8), 0.35))
+		_ghost_ring.add_child(_ring(c, r.y, Color(0.95, 0.9, 0.75, 0.55), 0.3))
+	else:
+		_ghost_ring.add_child(_ring(c, float((def["service"] as Dictionary).get("radius", 6)), Color(0.55, 0.85, 1.0, 0.7), 0.3))
+
+
+static func _apply_material(n: Node, mat: Material) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).material_override = mat
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in n.get_children():
+		_apply_material(c, mat)
+
+
+func _show_road_preview(tiles: Array[Vector2i]) -> void:
+	if _road_preview == null:
+		var mesh: BoxMesh = BoxMesh.new()
+		mesh.size = Vector3(TILE * 0.9, 0.08, TILE * 0.9)
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.albedo_color = Color(0.95, 0.85, 0.5, 0.6)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mesh.material = mat
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		_road_preview = MultiMeshInstance3D.new()
+		_road_preview.multimesh = mm
+		add_child(_road_preview)
+	var mm2: MultiMesh = _road_preview.multimesh
+	mm2.instance_count = tiles.size()
+	for i in range(tiles.size()):
+		mm2.set_instance_transform(i, Transform3D(Basis.IDENTITY, tile_to_world(Vector2(tiles[i])) + Vector3(0, 0.1, 0)))
+
+
+# ---------------------------------------------------------------- rules on the snapshot (mirror of the sim)
+
+func _auto_rotation(type_id: String, tile: Vector2i) -> int:
+	for rot in range(4):
+		if map.front_access(map.footprint(tile, data.building_size(type_id), rot), rot).x >= 0:
+			if build_reason(type_id, tile, rot) == "":
+				return rot
+	for rot2 in range(4):
+		if map.front_access(map.footprint(tile, data.building_size(type_id), rot2), rot2).x >= 0:
+			return rot2
+	return -1
+
+
+func found_reason(tile: Vector2i) -> String:
+	var reason: String = Regions.found_reason(map, data, halls, local_player_id, tile)
+	if reason != "":
+		return reason
+	var rect: Rect2i = map.footprint(tile, data.building_size("town_hall"), 0)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if _buildings_by_tile.has(Vector2i(x, y)):
+				return "участок занят"
+	return ""
+
+
+# Mirror of Regions.move_reason on the snapshot: the building's own tiles count as free.
+func move_reason(b: Dictionary, anchor: Vector2i, rot: int) -> String:
+	var type_id: String = str(b["type"])
+	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
+	var reason: String = Regions.site_reason(map, data, halls, local_player_id, type_id, rect, rot)
+	if reason != "":
+		return reason
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var other: Dictionary = _buildings_by_tile.get(Vector2i(x, y), {})
+			if not other.is_empty() and int(other["id"]) != int(b["id"]):
+				return "участок занят"
+	return ""
+
+
+func rotate_build() -> void:
+	if mode == "build" or (mode == "move" and move_id >= 0):
+		build_rot = (hover_rot + 1) % 4
+
+
+func blueprint_count() -> int:
+	var n: int = 0
+	for e_var in _buildings_by_id.values():
+		if int((e_var as Dictionary)["owner"]) == local_player_id and bool((e_var as Dictionary).get("blueprint", false)):
+			n += 1
+	return n
+
+
+func build_reason(type_id: String, tile: Vector2i, rot: int) -> String:
+	var def: Dictionary = data.building_def(type_id)
+	var need: int = int(def.get("unlock_tier", 1))
+	if need > unlocked_tier():
+		return "откроется, когда у вас будет дом жителей «%s»" % str(data.region_tier(need - 1).get("name", ""))
+	if not Regions.has_town(halls, local_player_id):
+		return "сначала основайте город"
+	var rect: Rect2i = map.footprint(tile, data.building_size(type_id), rot)
+	var reason: String = Regions.site_reason(map, data, halls, local_player_id, type_id, rect, rot)
+	if reason != "":
+		return reason
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if _buildings_by_tile.has(Vector2i(x, y)):
+				return "участок занят"
+	if planning: # a blueprint is free: money and materials are paid when it is built
+		return "ратушу проектом не поставить" if def.has("hall") else ""
+	var me: Dictionary = my_player()
+	if int(me.get("money", 0)) < roundi(float(def.get("cost", 0))):
+		return "не хватает денег"
+	return materials_reason(map.district_at(tile), data.materials_of(type_id))
+
+
+func materials_reason(region: int, materials: Dictionary) -> String:
+	var have: Dictionary = region_goods(region)
+	var short: PackedStringArray = []
+	for g in materials.keys():
+		var n: int = roundi(float(materials[g]))
+		if int(have.get(g, 0)) < n:
+			short.append("%s %d/%d" % [good_name(str(g)).to_lower(), int(have.get(g, 0)), n])
+	return "" if short.is_empty() else "не хватает на складах региона: " + ", ".join(short)
+
+
+func unlocked_tier() -> int:
+	var best: int = 1
+	for e_var in _buildings_by_id.values():
+		var e: Dictionary = e_var
+		if int(e["owner"]) == local_player_id and e.has("tier"):
+			best = maxi(best, int(e["tier"]) + 1)
+	return best
+
+
+# ---------------------------------------------------------------- input
+
+func set_ui_blocked(blocked: bool) -> void:
+	_ui_blocked = blocked
+	if is_active() and _camera_rig != null:
+		_camera_rig.call("set_ui_blocked", blocked)
+	if blocked:
+		_road_start = Vector2i(-1, -1)
+		if ready_world:
+			_show_road_preview([])
+			_clear_hover()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_active() or _ui_blocked or snapshot.is_empty():
+		return
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			_update_hover(mb.position)
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			if mode == "road" and map.in_bounds(hovered_tile):
+				_road_start = hovered_tile
+			else:
+				_on_left_click()
+		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _road_start.x >= 0:
+			if map.in_bounds(hovered_tile) and hover_cost > 0:
+				_send("build_road", {"x": _road_start.x, "y": _road_start.y, "x2": hovered_tile.x, "y2": hovered_tile.y})
+			_road_start = Vector2i(-1, -1)
+			_show_road_preview([])
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
+			var dragged: bool = _camera_rig != null and bool(_camera_rig.call("rmb_was_drag"))
+			if not dragged and mode != "select" and mode != "found":
+				set_mode("select", "")
+	elif event is InputEventKey:
+		var key: InputEventKey = event
+		if not key.pressed or key.echo:
+			return
+		if key.keycode == KEY_ESCAPE and mode != "found":
+			if mode != "select":
+				set_mode("select", "")
+				get_viewport().set_input_as_handled()
+			elif selected_tile.x >= 0:
+				select_tile(Vector2i(-1, -1))
+				get_viewport().set_input_as_handled()
+		elif key.keycode == KEY_R and (mode == "build" or mode == "move"):
+			rotate_build()
+			get_viewport().set_input_as_handled()
+
+
+func _on_left_click() -> void:
+	if not map.in_bounds(hovered_tile):
+		return
+	match mode:
+		"found":
+			if hover_block_reason == "":
+				_send("found_town", {"x": hovered_tile.x, "y": hovered_tile.y})
+		"build":
+			if hover_block_reason == "":
+				_send("build", {"building_id": build_type, "x": hovered_tile.x, "y": hovered_tile.y, "rot": hover_rot, "blueprint": 1 if planning else 0})
+		"move":
+			if hover_block_reason != "":
+				return
+			if move_id < 0:
+				move_id = int(building_at(hovered_tile)["id"])
+				build_rot = -1
+			else:
+				var mb: Dictionary = _buildings_by_id.get(move_id, {})
+				_send("move_building", {"x": int(mb["x"]), "y": int(mb["y"]), "x2": hovered_tile.x, "y2": hovered_tile.y, "rot": hover_rot})
+				move_id = -1
+				build_rot = -1
+				if _ghost != null:
+					_ghost.visible = false
+		"copy":
+			if hover_block_reason == "":
+				var cb: Dictionary = building_at(hovered_tile)
+				set_mode("build", str(cb["type"]))
+				build_rot = int(cb.get("rot", 0))
+		"upgrade":
+			var ub: Dictionary = building_at(hovered_tile)
+			if hover_block_reason == "" and not ub.is_empty():
+				if data.building_def(str(ub["type"])).has("hall"):
+					_send("upgrade_hall", {"x": int(ub["x"]), "y": int(ub["y"])})
+				else:
+					_send("upgrade_house", {"x": int(ub["x"]), "y": int(ub["y"]), "all": 0})
+		"demolish":
+			var b: Dictionary = building_at(hovered_tile)
+			if not b.is_empty() and int(b["owner"]) == local_player_id:
+				_send("demolish", {"x": hovered_tile.x, "y": hovered_tile.y})
+			elif map.is_road(hovered_tile) and map.road_owner_at(hovered_tile) == local_player_id:
+				_send("demolish_road", {"x": hovered_tile.x, "y": hovered_tile.y})
+		_:
+			select_tile(hovered_tile)
+
+
+func _send(cmd_type: String, payload: Dictionary) -> void:
+	if _net != null:
+		_net.call("submit_intent", cmd_type, payload)
+
+
+func send(cmd_type: String, payload: Dictionary) -> void:
+	_send(cmd_type, payload)
+
+
+func set_mode(new_mode: String, type_id: String) -> void:
+	mode = new_mode
+	build_type = type_id
+	build_rot = -1
+	move_id = -1
+	_road_start = Vector2i(-1, -1)
+	if ready_world:
+		_show_road_preview([])
+		if mode != "build" and mode != "found" and mode != "move":
+			if _ghost != null:
+				_ghost.visible = false
+			if _ghost_ring != null:
+				_ghost_ring.visible = false
+		_refresh_rings()
+	mode_changed.emit(mode, build_type)
+
+
+func select_tile(tile: Vector2i) -> void:
+	selected_tile = tile
+	if not ready_world:
+		return
+	_select_box.visible = map.in_bounds(tile)
+	if _select_box.visible:
+		var b: Dictionary = building_at(tile)
+		var r: Rect2i = Rect2i(int(b["x"]), int(b["y"]), int(b.get("w", 1)), int(b.get("h", 1))) if not b.is_empty() else Rect2i(tile, Vector2i.ONE)
+		(_select_box.mesh as BoxMesh).size = Vector3(TILE * float(r.size.x) + 0.04, 0.08, TILE * float(r.size.y) + 0.04)
+		_select_box.position = rect_center(r) + Vector3(0, 0.06, 0)
+	_refresh_rings()
+	selection_changed.emit(tile)
+
+
+func focus_tile(tile: Vector2i) -> void:
+	if _camera_rig != null:
+		_camera_rig.call("focus_on", tile_to_world(Vector2(tile)))
+
+
+# ---------------------------------------------------------------- queries for the HUD
+
+func my_player() -> Dictionary:
+	for p_var in snapshot.get("players", []):
+		var p: Dictionary = p_var
+		if int(p.get("player_id", -1)) == local_player_id:
+			return p
+	return {}
+
+
+func building_at(tile: Vector2i) -> Dictionary:
+	return _buildings_by_tile.get(tile, {})
+
+
+func building_by_id(id: int) -> Dictionary:
+	return _buildings_by_id.get(id, {})
+
+
+func region_goods(region: int) -> Dictionary:
+	var storage: Dictionary = my_player().get("storage", {})
+	return storage.get(region, storage.get(str(region), {}))
+
+
+func good_name(good: String) -> String:
+	return str((data.goods.get(good, {}) as Dictionary).get("name", good))
+
+
+func good_color(good: String) -> Color:
+	return _col((data.goods.get(good, {}) as Dictionary).get("color", []), Color(0.8, 0.8, 0.8))
+
+
+func my_hall() -> Dictionary:
+	return _buildings_by_id.get(int(my_player().get("hq_id", -1)), {})
+
+
+# Camera focus in tiles (float).
+func camera_tile() -> Vector2:
+	if _camera_rig == null or map == null:
+		return Vector2.ZERO
+	var p: Vector3 = _camera_rig.global_position
+	return Vector2(p.x / TILE + float(map.width) * 0.5, p.z / TILE + float(map.height) * 0.5)
+
+
+func camera_region() -> int:
+	if _camera_rig == null or map == null:
+		return -1
+	var t: Vector2i = world_to_tile(_camera_rig.global_position)
+	return map.district_at(t)

@@ -74,7 +74,9 @@ func icon(key: String) -> Texture2D:
 
 func _subject(key: String) -> Node3D:
 	if key == "truck":
-		return _kit.vehicle({"model": "cars/truck-flat", "length": 1.6, "yaw": 0})
+		var truck: Dictionary = (_kit.visuals.get("truck", {}) as Dictionary).duplicate()
+		truck["length"] = 1.6
+		return _kit.vehicle(truck)
 	if key == "dig":
 		var root: Node3D = Node3D.new()
 		var rock: Color = Color(0.3, 0.25, 0.2)
@@ -85,6 +87,12 @@ func _subject(key: String) -> Node3D:
 		_props._cyl(root, 0.05, 1.4, Vector3(0.6, 0.6, 0.6), Color(0.45, 0.3, 0.18), 0.0, Vector3(0, 0, deg_to_rad(35)))
 		_props._box(root, Vector3(0.35, 0.05, 0.25), Vector3(0.95, 0.05, 0.6), Color(0.6, 0.6, 0.62))
 		return root
+	if key == "road": # a crossroads piece of the road kit
+		var road: Node3D = Node3D.new()
+		var piece: Node3D = _kit.instance("roads/road-crossroad")
+		piece.scale = Vector3.ONE * _kit.kit_scale()
+		road.add_child(piece)
+		return road
 	if _data.is_basement(key):
 		return _props.make_props(key, _data.building_size(key))
 	return _kit.build_building(key)

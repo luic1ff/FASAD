@@ -15,9 +15,9 @@ const HELLO_TIMEOUT_SEC: float = 5.0
 const HOST_PEER_ID: int = 1
 
 # Whitelist of intent actions and the payload keys each may carry (value = expected type).
-const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2"] # missing = server picks
+const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2", "all", "blueprint"] # missing = server picks
 const INTENT_SCHEMA: Dictionary = {
-	"build": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT},
+	"build": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT, "blueprint": TYPE_INT},
 	"demolish": {"x": TYPE_INT, "y": TYPE_INT},
 	"toggle_building": {"x": TYPE_INT, "y": TYPE_INT},
 	"buy_truck": {},
@@ -27,6 +27,13 @@ const INTENT_SCHEMA: Dictionary = {
 	"burn_under": {"x": TYPE_INT, "y": TYPE_INT},
 	"set_launder": {"x": TYPE_INT, "y": TYPE_INT, "level": TYPE_INT},
 	"bribe": {"district": TYPE_INT},
+	"found_town": {"x": TYPE_INT, "y": TYPE_INT},
+	"build_road": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT},
+	"demolish_road": {"x": TYPE_INT, "y": TYPE_INT},
+	"upgrade_house": {"x": TYPE_INT, "y": TYPE_INT, "all": TYPE_INT},
+	"upgrade_hall": {"x": TYPE_INT, "y": TYPE_INT},
+	"move_building": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "rot": TYPE_INT},
+	"realize_blueprints": {"x": TYPE_INT, "y": TYPE_INT, "all": TYPE_INT},
 }
 
 signal snapshot_received(snapshot: Dictionary)
@@ -38,10 +45,15 @@ var is_server: bool = false
 var is_dedicated: bool = false
 var is_solo: bool = false
 var is_paused: bool = false
+var game_mode: String = "city" # "city" | "regions" (data/world_map.json); clients learn it from snapshots
 var sim_speed: int = 1
 var local_player_id: int = -1
 
-var _peer: ENetMultiplayerPeer = null
+var _peer: MultiplayerPeer = null # ENet on a LAN, WebSocket for online rooms behind the lobby
+var room_code: String = "" # online room this client is in ("" = none): shown so friends can join
+var _remote_step: int = 0
+const WS_BUFFER: int = 8 * 1024 * 1024
+const REMOTE_SNAPSHOT_EVERY: int = 2 # online peers get every 2nd snapshot (5 per second)
 var _world_state: WorldStateScript = null
 var _peer_to_player: Dictionary = {} # peer_id -> player_id (connected & authenticated only)
 var _slot_tokens: Array[String] = [] # player_id -> reconnect token ("" = never claimed)
@@ -63,9 +75,9 @@ func _ready() -> void:
 
 # ---------------------------------------------------------------- session control
 
-func start_solo() -> Error:
+func start_solo(mode: String = "city") -> Error:
 	disconnect_peer(false)
-	var err: Error = _create_world()
+	var err: Error = _create_world(mode)
 	if err != OK:
 		return err
 	is_server = true
@@ -76,14 +88,23 @@ func start_solo() -> Error:
 	return OK
 
 
-func start_server(port: int = DEFAULT_PORT, dedicated: bool = false) -> Error:
+func start_server(port: int = DEFAULT_PORT, dedicated: bool = false, mode: String = "city", websocket: bool = false) -> Error:
 	disconnect_peer(false)
-	var err: Error = _create_world()
+	var err: Error = _create_world(mode)
 	if err != OK:
 		return err
-	_peer = ENetMultiplayerPeer.new()
 	var slots: int = _world_state.max_players()
-	err = _peer.create_server(port, slots if dedicated else slots - 1)
+	if websocket: # an online room: only the lobby on this machine reaches it, it proxies the players' wss://
+		var ws: WebSocketMultiplayerPeer = WebSocketMultiplayerPeer.new()
+		ws.inbound_buffer_size = WS_BUFFER
+		ws.outbound_buffer_size = WS_BUFFER
+		ws.max_queued_packets = 4096
+		err = ws.create_server(port, "127.0.0.1")
+		_peer = ws
+	else:
+		var enet: ENetMultiplayerPeer = ENetMultiplayerPeer.new()
+		err = enet.create_server(port, slots if dedicated else slots - 1)
+		_peer = enet
 	if err != OK:
 		_peer = null
 		_world_state = null
@@ -100,10 +121,29 @@ func start_server(port: int = DEFAULT_PORT, dedicated: bool = false) -> Error:
 	return OK
 
 
+# Online room through the lobby: url = wss://host/play/CODE.
+func join_url(url: String, code: String = "") -> Error:
+	disconnect_peer(false)
+	var ws: WebSocketMultiplayerPeer = WebSocketMultiplayerPeer.new()
+	ws.inbound_buffer_size = WS_BUFFER
+	ws.outbound_buffer_size = WS_BUFFER
+	ws.max_queued_packets = 4096
+	var err: Error = ws.create_client(url, TLSOptions.client() if url.begins_with("wss://") else null)
+	if err != OK:
+		connection_status_changed.emit("Не удалось подключиться (%d)" % err, false, false, -1)
+		return err
+	_peer = ws
+	room_code = code
+	multiplayer.multiplayer_peer = _peer
+	connection_status_changed.emit("Подключение к комнате %s..." % code, false, false, -1)
+	return OK
+
+
 func join_server(addr: String, port: int = DEFAULT_PORT) -> Error:
 	disconnect_peer(false)
-	_peer = ENetMultiplayerPeer.new()
-	var err: Error = _peer.create_client(addr, port)
+	var enet: ENetMultiplayerPeer = ENetMultiplayerPeer.new()
+	_peer = enet
+	var err: Error = enet.create_client(addr, port)
 	if err != OK:
 		_peer = null
 		connection_status_changed.emit("Не удалось подключиться (%d)" % err, false, false, -1)
@@ -118,6 +158,7 @@ func disconnect_peer(emit_status: bool = true) -> void:
 		_peer.close()
 		_peer = null
 	multiplayer.multiplayer_peer = null
+	room_code = ""
 	is_server = false
 	is_dedicated = false
 	is_solo = false
@@ -130,9 +171,10 @@ func disconnect_peer(emit_status: bool = true) -> void:
 		connection_status_changed.emit("Отключено", false, false, -1)
 
 
-func _create_world() -> Error:
+func _create_world(mode: String = "city") -> Error:
+	game_mode = mode
 	var state: WorldStateScript = WorldStateScript.new()
-	if not state.initialize():
+	if not state.initialize(mode):
 		connection_status_changed.emit("Ошибка данных: проверьте data/*.json", false, false, -1)
 		return ERR_INVALID_DATA
 	_world_state = state
@@ -319,8 +361,12 @@ func _broadcast_snapshots() -> void:
 	if _world_state == null:
 		return
 	var time_control: bool = _time_control_allowed()
+	_remote_step += 1
 	for peer_id_var in _peer_to_player.keys():
 		var peer_id: int = int(peer_id_var)
+		var local: bool = peer_id == HOST_PEER_ID and _has_local_player()
+		if not local and _peer is WebSocketMultiplayerPeer and _remote_step % REMOTE_SNAPSHOT_EVERY != 0:
+			continue # over the internet half the snapshots are plenty: trucks glide between them
 		var snap: Dictionary = Snapshot.build_snapshot(_world_state, int(_peer_to_player[peer_id]))
 		snap["is_paused"] = is_paused
 		snap["sim_speed"] = sim_speed
@@ -366,7 +412,7 @@ func _register_rematch_vote(peer_id: int) -> void:
 
 func _reset_match_state() -> void:
 	var fresh: WorldStateScript = WorldStateScript.new()
-	if not fresh.initialize():
+	if not fresh.initialize(game_mode):
 		_rematch_votes.clear()
 		for peer_id_var in _peer_to_player.keys():
 			_send_rejection(int(peer_id_var), "ошибка данных: проверьте data/*.json")

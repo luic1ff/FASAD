@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/period/brick_texture.tres" id="1_0x8e6"]
+
+[resource]
+albedo_color = Color(0.54509807, 0.31764707, 0.2509804, 1)
+albedo_texture = ExtResource("1_0x8e6")
+roughness = 0.92
+uv1_scale = Vector3(1.5, 1.5, 1.5)
+uv1_triplanar = true

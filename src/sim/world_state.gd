@@ -5,7 +5,7 @@ extends RefCounted
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 
-const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered"]
+const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes"]
 const STAT_WINDOW_SEC: int = 60
 
 # Investigation stages (per player per district).
@@ -27,6 +27,11 @@ class PlayerState:
 	var stats: Dictionary = {} # category -> PackedFloat64Array(60), per-second buckets
 	var events: Array[Dictionary] = []
 	var event_seq: int = 0
+	# «Регионы»: hq_id is the town hall (-1 until the town is founded); hands per resident tier.
+	var workforce: PackedInt32Array = PackedInt32Array()
+	var workforce_used: PackedInt32Array = PackedInt32Array()
+	var tax_debt: float = 0.0
+	var riot_event_tick: int = -100000
 
 
 class BuildingState:
@@ -67,6 +72,16 @@ class BuildingState:
 	var launder_acc: float = 0.0 # fractional dollars not yet laundered
 	var launder_rate: float = 0.0 # dollars per minute laundered right now (for the panel)
 	var launder_limit: float = 0.0 # plausible dollars per minute
+	# «Регионы»: town hall level; a house's resident tier, people and how well its needs are met.
+	var level: int = 1
+	var tier: int = 0
+	var residents: float = 0.0
+	var happiness: float = 0.0
+	var needs: Dictionary = {} # need (good or service) -> 0..1
+	var riot: bool = false
+	var covered: bool = false # a working market reaches the house
+	# «Регионы» planning mode: a blueprint stands on the map but does nothing until it is built.
+	var blueprint: bool = false
 
 	func stock_of(good: String) -> int:
 		return int(stock.get(good, 0))
@@ -137,6 +152,10 @@ class DistrictState:
 
 var data: GameDataScript = null
 var map: CityMapScript = null
+var mode: String = GameDataScript.MODE_CITY
+# «Регионы»: goods flowing from storehouses to houses, key "pid|region|good" -> PackedFloat64Array [acc, supplied, demanded].
+var pool: Dictionary = {}
+var _dug_cache: Dictionary = {} # pid -> [dig_version, Array]
 var tick_number: int = 0
 var players: Array[PlayerState] = []
 var buildings: Dictionary = {} # id -> BuildingState (insertion ordered = deterministic)
@@ -153,13 +172,19 @@ var _next_id: int = 1
 var _stat_second: int = -1
 
 
-func initialize() -> bool:
+func initialize(game_mode: String = GameDataScript.MODE_CITY) -> bool:
+	mode = game_mode
 	data = GameDataScript.new()
-	if not data.load_all():
+	if not data.load_all(game_mode):
 		return false
 	map = CityMapScript.new()
-	if not map.setup(data.city):
+	if is_regions():
+		if not map.setup_regions(data.city, (data.regions.get("deposits", {}) as Dictionary).keys()):
+			return false
+	elif not map.setup(data.city):
 		return false
+	pool.clear()
+	_dug_cache.clear()
 
 	tick_number = 0
 	_next_id = 1
@@ -184,6 +209,8 @@ func initialize() -> bool:
 			var buckets: PackedFloat64Array = PackedFloat64Array()
 			buckets.resize(STAT_WINDOW_SEC)
 			p.stats[cat] = buckets
+		p.workforce.resize(maxi(1, data.region_tier_count()))
+		p.workforce_used.resize(maxi(1, data.region_tier_count()))
 		players.append(p)
 
 	districts.clear()
@@ -231,6 +258,10 @@ func district_needs(d: DistrictState) -> Array[String]:
 	return out
 
 
+func is_regions() -> bool:
+	return mode == GameDataScript.MODE_REGIONS
+
+
 func max_players() -> int:
 	return players.size()
 
@@ -245,6 +276,10 @@ func activate_player(pid: int) -> bool:
 		return false
 	var p: PlayerState = players[pid]
 	if p.active:
+		return true
+	if is_regions(): # the town hall comes later: the player picks where to found the town
+		p.active = true
+		p.money = data.reg_i("start_money")
 		return true
 	var site: Dictionary = find_site("hq", map.start_tiles[pid], false)
 	if site.is_empty():
@@ -342,6 +377,19 @@ func remove_building(id: int) -> void:
 
 # ---------------------------------------------------------------- the underground
 
+# Tile indices of `pid`'s dug tiles, recomputed only after digging or a cave-in.
+func dug_tiles(pid: int) -> Array:
+	var cached: Array = _dug_cache.get(pid, [])
+	if not cached.is_empty() and int(cached[0]) == dig_version:
+		return cached[1]
+	var out: Array = []
+	for i in range(under_owner.size()):
+		if under_owner[i] == pid:
+			out.append(i)
+	_dug_cache[pid] = [dig_version, out]
+	return out
+
+
 func tile_index(t: Vector2i) -> int:
 	return t.y * map.width + t.x
 
@@ -358,12 +406,34 @@ func dig_block_reason(pid: int, t: Vector2i) -> String:
 	if dug_by(t) >= 0:
 		return "уже вырыто" if dug_by(t) == pid else "здесь чужие туннели"
 	var above: BuildingState = building_at(t)
-	if above != null and above.owner == pid:
+	if above != null and above.owner == pid and can_be_hatch(above):
 		return ""
 	for dir in CityMapScript.DIRS:
 		if dug_by(t + dir) == pid:
 			return ""
+	if is_regions():
+		return "копать можно от своих туннелей или из-под квадрата 2×2 из своих домов"
 	return "копать можно от своих туннелей или из-под своего здания"
+
+
+# A surface building that may open into tunnels below. In «Регионы» only a house that is part of a
+# 2×2 square of its owner's houses: a lone house or a factory cannot hide a cellar.
+func can_be_hatch(b: BuildingState) -> bool:
+	if not is_regions():
+		return true
+	if b.blueprint or not bool(data.building_def(b.type_id).get("house", false)):
+		return false
+	for oy in [-1, 0]:
+		for ox in [-1, 0]:
+			var full: bool = true
+			for dy in [0, 1]:
+				for dx in [0, 1]:
+					var n: BuildingState = building_at(b.tile + Vector2i(ox + dx, oy + dy))
+					if n == null or n.owner != b.owner or n.blueprint or not bool(data.building_def(n.type_id).get("house", false)):
+						full = false
+			if full:
+				return true
+	return false
 
 
 func dig(pid: int, t: Vector2i) -> void:
@@ -470,6 +540,8 @@ func refresh_networks() -> void:
 		if b.under:
 			b.net = under_net[tile_index(b.tile)]
 			continue
+		if not can_be_hatch(b): # «Регионы»: the square above was broken up, the hatch is shut
+			continue
 		for y in range(b.tile.y, b.tile.y + b.size.y):
 			for x in range(b.tile.x, b.tile.x + b.size.x):
 				var idx: int = tile_index(Vector2i(x, y))
@@ -518,6 +590,8 @@ func add_truck(owner: int) -> TruckState:
 	t.owner = owner
 	var hq: BuildingState = building(players[owner].hq_id)
 	t.tile = hq.access if hq != null else map.start_tiles[owner]
+	if hq != null and hq.access.x < 0: # a fresh town hall with no road yet: the trucks wait in its yard
+		t.tile = hq.tile
 	t.pos = Vector2(t.tile)
 	trucks[t.id] = t
 	return t
@@ -583,6 +657,8 @@ func roll_stat_window() -> void:
 
 # Districts whose people can reach a building: centre within commute range, nearest first.
 func _labor_sources(rect: Rect2i) -> Array[int]:
+	if is_regions(): # hands come from the player's own houses (regions.gd), not from districts
+		return [] as Array[int]
 	var here: Vector2i = rect.position + rect.size / 2
 	var limit: int = data.bal_i("commute_tiles")
 	var pairs: Array = []
@@ -638,6 +714,12 @@ func day_ticks() -> int:
 # Highest resident tier (1 = Рабочие) the player sells to: it unlocks buildings (unlock_tier).
 func unlocked_tier(pid: int) -> int:
 	var best: int = 1
+	if is_regions(): # your best house: a house of Рабочие unlocks unlock_tier 2, and so on
+		for h_var in buildings.values():
+			var h: BuildingState = h_var
+			if h.owner == pid and not h.blueprint and bool(data.building_def(h.type_id).get("house", false)):
+				best = maxi(best, h.tier + 1)
+		return best
 	for b_var in buildings.values():
 		var b: BuildingState = b_var
 		if b.owner != pid or b.under or not data.building_def(b.type_id).has("sells"):
@@ -650,4 +732,6 @@ func unlock_block_reason(pid: int, type_id: String) -> String:
 	var need: int = data.unlock_tier(type_id)
 	if need <= unlocked_tier(pid):
 		return ""
+	if is_regions():
+		return "откроется, когда у вас будет дом жителей «%s»" % str(data.region_tier(need - 1).get("name", ""))
 	return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))

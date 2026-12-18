@@ -24,6 +24,7 @@ var _current_zoom: float = 55.0
 var _is_rmb_dragging: bool = false
 var _rmb_drag_distance: float = 0.0
 var _is_mmb_rotating: bool = false
+var _ui_blocked: bool = false
 var _target_yaw: float = 30.0
 var _yaw: float = 30.0
 var _target_pitch: float = -50.0
@@ -61,7 +62,16 @@ func rmb_was_drag() -> bool:
 	return _rmb_drag_distance > 6.0
 
 
+func set_ui_blocked(blocked: bool) -> void:
+	_ui_blocked = blocked
+	if blocked:
+		_is_rmb_dragging = false
+		_is_mmb_rotating = false
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _ui_blocked:
+		return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -93,8 +103,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	# A release over a panel is consumed by the GUI before _unhandled_input.
+	if _is_rmb_dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_is_rmb_dragging = false
+	if _is_mmb_rotating and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
+		_is_mmb_rotating = false
 	var input_dir: Vector2 = Vector2.ZERO
-	if not _text_field_focused():
+	if not _ui_blocked and not _text_field_focused():
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			input_dir.y -= 1.0
 		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):

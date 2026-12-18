@@ -18,6 +18,9 @@ var _window_energy: float = 3.5
 var _far_begin: float = 1.15 # depth fog starts this many camera-to-focus distances away
 var _far_end: float = 3.2
 var _far_density: float = 0.8
+# Player's choice (client only, the sim clock runs on): a fixed hour of light instead of day and night.
+var fixed_hour: float = -1.0
+const SETTINGS_PATH: String = "user://ui_settings.cfg"
 
 
 func setup(env: Environment, sun: DirectionalLight3D, view: Node) -> void:
@@ -37,7 +40,19 @@ func setup(env: Environment, sun: DirectionalLight3D, view: Node) -> void:
 	_keys = cfg.get("keys", [])
 	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["hour"]) < float(b["hour"]))
 	_build_mist(cfg.get("mist", {}))
+	var settings: ConfigFile = ConfigFile.new()
+	if settings.load(SETTINGS_PATH) == OK:
+		fixed_hour = float(settings.get_value("view", "fixed_hour", -1.0))
 	_apply(_hour)
+
+
+# hour >= 0 freezes the light at that hour (e.g. 13 = midday); -1 follows the clock again. Remembered.
+func set_fixed_hour(hour: float) -> void:
+	fixed_hour = hour
+	var settings: ConfigFile = ConfigFile.new()
+	settings.load(SETTINGS_PATH)
+	settings.set_value("view", "fixed_hour", hour)
+	settings.save(SETTINGS_PATH)
 
 
 # Patchy ground mist: a few stacked translucent sheets just above the streets (shaders/mist.gdshader),
@@ -90,7 +105,7 @@ func _process(delta: float) -> void:
 		var diff: float = wrapf(server_hour - _hour, -12.0, 12.0)
 		_hour = fposmod(_hour + diff * (1.0 if absf(diff) > 1.0 else clampf(delta * 2.0, 0.0, 1.0)), 24.0)
 	_update_far_fog()
-	_apply(_hour)
+	_apply(fixed_hour if fixed_hour >= 0.0 and not snap.is_empty() else _hour)
 
 
 # Keyframe values at `hour`, wrapping around midnight.

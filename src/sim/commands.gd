@@ -3,6 +3,7 @@ extends RefCounted
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const Underworld = preload("res://src/sim/underworld.gd")
+const Regions = preload("res://src/sim/regions.gd")
 
 
 static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionary:
@@ -30,6 +31,20 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 			return Underworld.bribe(state, pid, _int_arg(cmd, "district", -1))
 		"buy_truck":
 			return _cmd_buy_truck(state, pid)
+		"found_town":
+			return _cmd_found_town(state, pid, cmd)
+		"build_road":
+			return _cmd_build_road(state, pid, cmd)
+		"demolish_road":
+			return _cmd_demolish_road(state, pid, cmd)
+		"upgrade_house":
+			return _cmd_upgrade_house(state, pid, cmd)
+		"upgrade_hall":
+			return _cmd_upgrade_hall(state, pid, cmd)
+		"move_building":
+			return _cmd_move_building(state, pid, cmd)
+		"realize_blueprints":
+			return _cmd_realize_blueprints(state, pid, cmd)
 		_:
 			return _no("unknown action")
 
@@ -67,6 +82,8 @@ static func build_block_reason(state: WorldStateScript, pid: int, type_id: Strin
 	var reason: String = state.unlock_block_reason(pid, type_id)
 	if reason != "":
 		return reason
+	if state.is_regions():
+		return _region_build_reason(state, pid, type_id, tile, rot)
 	reason = state.placement_block_reason(type_id, tile, rot)
 	if reason != "":
 		return reason
@@ -75,8 +92,31 @@ static func build_block_reason(state: WorldStateScript, pid: int, type_id: Strin
 	return ""
 
 
+static func _region_build_reason(state: WorldStateScript, pid: int, type_id: String, tile: Vector2i, rot: int, pay: bool = true) -> String:
+	if rot < 0 or rot > 3 or not state.map.in_bounds(tile):
+		return "здесь нельзя строить"
+	var halls: Array = Regions.halls_of_state(state)
+	if not Regions.has_town(halls, pid):
+		return "сначала основайте город: поставьте ратушу"
+	var rect: Rect2i = state.map.footprint(tile, state.data.building_size(type_id), rot)
+	var reason: String = Regions.site_reason(state.map, state.data, halls, pid, type_id, rect, rot)
+	if reason != "":
+		return reason
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if state.tile_to_building.has(Vector2i(x, y)):
+				return "участок занят"
+	if not pay:
+		return ""
+	if state.players[pid].money < build_cost(state, type_id, tile, pid):
+		return "не хватает денег"
+	return Regions.materials_reason(state, pid, state.map.district_at(tile), state.data.materials_of(type_id))
+
+
 # Building price plus the land under every tile of the footprint.
 static func build_cost(state: WorldStateScript, type_id: String, tile: Vector2i, pid: int = -1) -> int:
+	if state.is_regions(): # no land prices: the land inside your radius is yours
+		return roundi(float(state.data.building_def(type_id).get("cost", 0)))
 	var d: int = state.map.district_at(tile)
 	var land: int = state.districts[d].land_price if d >= 0 else 0
 	if d >= 0 and state.districts[d].controller == pid: # your district: friends sell you land cheap
@@ -91,14 +131,191 @@ static func _cmd_build(state: WorldStateScript, pid: int, cmd: Dictionary) -> Di
 	var rot: int = _int_arg(cmd, "rot", -1)
 	if rot < 0: # no rotation given: the first one that faces a street
 		rot = maxi(0, state.auto_rotation(type_id, tile))
+	var plan: bool = state.is_regions() and _int_arg(cmd, "blueprint", 0) == 1
+	if plan: # a blueprint: the same site rules, nothing paid yet
+		if str(state.data.building_def(type_id).get("hall", "")) != "":
+			return _no("ратушу проектом не поставить")
+		var why: String = _region_build_reason(state, pid, type_id, tile, rot, false)
+		if why != "":
+			return _no(why)
+		var bp: WorldStateScript.BuildingState = state.add_building(pid, type_id, tile, rot)
+		bp.blueprint = true
+		return {"ok": true, "building_id": bp.id, "blueprint": true}
 	var reason: String = build_block_reason(state, pid, type_id, tile, rot)
 	if reason != "":
 		return _no(reason)
 	var cost: int = build_cost(state, type_id, tile, pid)
 	state.players[pid].money -= cost
 	state.add_stat(pid, "construction", float(cost))
+	if state.is_regions():
+		Regions.take(state, pid, state.map.district_at(tile), state.data.materials_of(type_id))
 	var b: WorldStateScript.BuildingState = state.add_building(pid, type_id, tile, rot)
+	if state.is_regions() and Regions.is_house(state, b):
+		b.residents = 1.0
 	return {"ok": true, "building_id": b.id}
+
+
+# ---------------------------------------------------------------- «Регионы»
+
+static func _cmd_found_town(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	if not state.is_regions():
+		return _no("только в режиме «Регионы»")
+	var tile: Vector2i = _tile_arg(cmd)
+	var reason: String = Regions.found_reason(state.map, state.data, Regions.halls_of_state(state), pid, tile)
+	if reason != "":
+		return _no(reason)
+	var rect: Rect2i = state.map.footprint(tile, state.data.building_size("town_hall"), 0)
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			if state.tile_to_building.has(Vector2i(x, y)):
+				return _no("участок занят")
+	var hall: WorldStateScript.BuildingState = state.add_building(pid, "town_hall", tile, 0)
+	Regions.refresh_access(state)
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	p.hq_id = hall.id
+	for g in (state.data.regions.get("start_goods", {}) as Dictionary).keys():
+		hall.stock[g] = roundi(float(state.data.regions["start_goods"][g]))
+	for _i in range(state.data.reg_i("start_trucks")):
+		state.add_truck(pid)
+	state.push_event(pid, "town_founded", {"region": state.map.district_names[hall.district]})
+	return {"ok": true, "building_id": hall.id}
+
+
+static func _cmd_build_road(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	if not state.is_regions():
+		return _no("дороги здесь уже проложены")
+	var a: Vector2i = _tile_arg(cmd)
+	var b: Vector2i = Vector2i(_int_arg(cmd, "x2", a.x), _int_arg(cmd, "y2", a.y))
+	if not state.map.in_bounds(a) or not state.map.in_bounds(b):
+		return _no("за краем карты")
+	var path: Array[Vector2i] = Regions.road_path(a, b)
+	if path.size() > state.data.reg_i("road_max_per_command"):
+		return _no("за раз не больше %d клеток дороги" % state.data.reg_i("road_max_per_command"))
+	var laid: int = 0
+	var last_reason: String = "нечего строить"
+	for t in path:
+		if state.map.is_road(t):
+			continue
+		var reason: String = Regions.road_tile_reason(state.map, t)
+		if reason == "" and state.tile_to_building.has(t):
+			reason = "на пути здание"
+		if reason != "":
+			last_reason = reason
+			break
+		var cost: int = Regions.road_tile_cost(state.data, state.map, t)
+		if state.players[pid].money < cost:
+			last_reason = "не хватает денег"
+			break
+		state.players[pid].money -= cost
+		state.add_stat(pid, "construction", float(cost))
+		state.map.set_road(t, pid)
+		laid += 1
+	if laid == 0:
+		return _no(last_reason)
+	Regions.refresh_access(state)
+	return {"ok": true, "laid": laid}
+
+
+static func _cmd_demolish_road(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	if not state.is_regions():
+		return _no("городские улицы не сносят")
+	var t: Vector2i = _tile_arg(cmd)
+	if not state.map.is_road(t) or state.map.road_owner_at(t) != pid:
+		return _no("здесь нет вашей дороги")
+	state.map.set_road(t, -1)
+	Regions.refresh_access(state)
+	return {"ok": true}
+
+
+static func _cmd_upgrade_house(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
+	if b == null or not state.is_regions() or not Regions.is_house(state, b):
+		return _no("здесь нет вашего дома")
+	if _int_arg(cmd, "all", 0) == 0:
+		var reason: String = Regions.upgrade_reason(state, b)
+		if reason != "":
+			return _no(reason)
+		Regions.upgrade_house(state, b)
+		return {"ok": true, "upgraded": 1}
+	# Every house of this tier in the region that is ready, oldest first, while materials last.
+	var done: int = 0
+	var last_reason: String = ""
+	for h_var in state.buildings.values():
+		var h: WorldStateScript.BuildingState = h_var
+		if h.owner != pid or h.district != b.district or h.tier != b.tier or not Regions.is_house(state, h):
+			continue
+		var r: String = Regions.upgrade_reason(state, h)
+		if r != "":
+			last_reason = r
+			continue
+		Regions.upgrade_house(state, h)
+		done += 1
+	if done == 0:
+		return _no(last_reason if last_reason != "" else "нечего повышать")
+	return {"ok": true, "upgraded": done}
+
+
+# Move one of your buildings (free, like picking it up): x, y = a tile of it; x2, y2, rot = where to.
+static func _cmd_move_building(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
+	if b == null or not state.is_regions():
+		return _no("здесь нет вашего здания")
+	var to: Vector2i = Vector2i(_int_arg(cmd, "x2", -1), _int_arg(cmd, "y2", -1))
+	var rot: int = _int_arg(cmd, "rot", b.rot)
+	var reason: String = Regions.move_reason(state, b, to, rot)
+	if reason != "":
+		return _no(reason)
+	Regions.move_building(state, b, to, rot)
+	return {"ok": true}
+
+
+# Turn blueprints into buildings, paying money and materials: the one at x, y, or (all = 1) every
+# blueprint you can afford, oldest first.
+static func _cmd_realize_blueprints(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var only: WorldStateScript.BuildingState = null
+	if _int_arg(cmd, "all", 0) == 0:
+		only = _own_building_at(state, pid, cmd)
+		if only == null or not only.blueprint:
+			return _no("здесь нет вашего проекта")
+	var done: int = 0
+	var last: String = "проектов нет"
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != pid or not b.blueprint or (only != null and b != only):
+			continue
+		var cost: int = build_cost(state, b.type_id, b.tile, pid)
+		if state.players[pid].money < cost:
+			last = "не хватает денег"
+			continue
+		var why: String = Regions.materials_reason(state, pid, b.district, state.data.materials_of(b.type_id))
+		if why != "":
+			last = why
+			continue
+		state.players[pid].money -= cost
+		state.add_stat(pid, "construction", float(cost))
+		Regions.take(state, pid, b.district, state.data.materials_of(b.type_id))
+		b.blueprint = false
+		if Regions.is_house(state, b):
+			b.residents = 1.0
+		b.last_sale_tick = state.tick_number
+		state.nets_dirty = true
+		done += 1
+	if done == 0:
+		return _no(last)
+	return {"ok": true, "built": done}
+
+
+static func _cmd_upgrade_hall(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
+	if b == null or not state.is_regions():
+		return _no("здесь нет вашей ратуши")
+	var reason: String = Regions.hall_upgrade_reason(state, b)
+	if reason != "":
+		return _no(reason)
+	Regions.take(state, pid, b.district, state.data.hall_level(b.level).get("upgrade", {}))
+	b.level += 1
+	state.push_event(pid, "hall_upgraded", {"level": b.level})
+	return {"ok": true, "level": b.level}
 
 
 static func _own_building_at(state: WorldStateScript, pid: int, cmd: Dictionary) -> WorldStateScript.BuildingState:
@@ -115,9 +332,11 @@ static func _cmd_demolish(state: WorldStateScript, pid: int, cmd: Dictionary) ->
 	var def: Dictionary = state.data.building_def(b.type_id)
 	if not bool(def.get("demolishable", true)):
 		return _no("это здание нельзя снести")
-	var refund: int = roundi(float(def.get("cost", 0)) * state.data.bal_f("demolish_refund_ratio"))
+	var refund: int = 0 if b.blueprint else roundi(float(def.get("cost", 0)) * state.data.bal_f("demolish_refund_ratio"))
 	state.players[pid].money += refund
 	state.remove_building(b.id) # trucks heading here notice it on arrival
+	if state.is_regions():
+		Regions.refresh_access(state)
 	return {"ok": true, "refund": refund}
 
 

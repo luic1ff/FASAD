@@ -8,6 +8,7 @@ extends RefCounted
 const SEA: int = 0
 const LAND: int = 1
 const RIVER: int = 2
+const MOUNTAIN: int = 3 # «Регионы»: rock nobody builds or lays roads on; ore lies at its foot
 # Building rotation r: the front faces DIRS[r] (tile delta from the building to its road).
 const DIRS: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
 
@@ -24,6 +25,16 @@ var start_tiles: Array[Vector2i] = []
 var bridges: Array[Vector2i] = []
 var avenues_x: Array[int] = []
 var avenues_y: Array[int] = []
+# «Регионы» mode (setup_regions): players lay every road themselves; districts are the regions.
+var is_world: bool = false
+var road_owner: PackedInt32Array = PackedInt32Array() # tile -> player who built the road, -1 none
+var road_version: int = 0
+var forest: PackedByteArray = PackedByteArray() # 1 = woods (decor; buildings clear it)
+var deposit: PackedByteArray = PackedByteArray() # 0 none, else 1 + index into deposit_kinds
+var deposit_kinds: Array[String] = []
+var region_resources: Array = [] # region -> Array[String] crops that grow only there
+var region_deposits: Array = [] # region -> Array[String] mineral kinds placed there
+var region_sizes: PackedFloat32Array = PackedFloat32Array()
 
 var _astar: AStarGrid2D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -83,6 +94,443 @@ func setup(city: Dictionary) -> bool:
 			if not is_road(Vector2i(x, y)):
 				_astar.set_point_solid(Vector2i(x, y), true)
 	return true
+
+
+# ---------------------------------------------------------------- the regions world
+
+# The «Регионы» world: continent, rivers, lakes, forests, regions grown around weighted seeds,
+# mineral deposits per region and no roads at all. Deterministic from world["seed"].
+func setup_regions(world: Dictionary, deposit_names: Array) -> bool:
+	is_world = true
+	var size: Array = world.get("size", [])
+	if size.size() != 2:
+		printerr("CityMap: world 'size' must be [w, h]")
+		return false
+	width = int(size[0])
+	height = int(size[1])
+	_rng.seed = int(world.get("seed", 1))
+	_noise.seed = int(world.get("seed", 1))
+	_noise.frequency = 1.0
+	_noise.fractal_octaves = 3
+	var n: int = width * height
+	terrain = PackedByteArray()
+	terrain.resize(n)
+	roads = PackedByteArray()
+	roads.resize(n)
+	road_owner = PackedInt32Array()
+	road_owner.resize(n)
+	road_owner.fill(-1)
+	district_of = PackedInt32Array()
+	district_of.resize(n)
+	district_of.fill(-1)
+	forest = PackedByteArray()
+	forest.resize(n)
+	deposit = PackedByteArray()
+	deposit.resize(n)
+	deposit_kinds.clear()
+	for k in deposit_names:
+		deposit_kinds.append(str(k))
+	bridges.clear()
+
+	_gen_coast(world)
+	for r_var in world.get("rivers", []):
+		_gen_river(r_var)
+	_gen_lakes(world.get("lakes", {}))
+	_drop_small_land(int(world.get("min_land_tiles", 200)))
+	_gen_regions(world)
+	_gen_mountains(world)
+	_gen_forest(world.get("forest", {}))
+	_gen_deposits(world)
+	_compute_region_centers()
+
+	start_tiles.clear()
+	for s_var in world.get("start_positions", []):
+		var near: Array = (s_var as Dictionary).get("near", [])
+		if near.size() != 2:
+			printerr("CityMap: bad start position ", s_var)
+			return false
+		start_tiles.append(_nearest_land(_frac_tile(near)))
+	if start_tiles.is_empty():
+		printerr("CityMap: no start positions")
+		return false
+
+	_astar = AStarGrid2D.new()
+	_astar.region = Rect2i(0, 0, width, height)
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	_astar.default_compute_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
+	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
+	_astar.update()
+	_astar.fill_solid_region(_astar.region, true)
+	return true
+
+
+func _gen_lakes(cfg: Dictionary) -> void:
+	if cfg.is_empty():
+		return
+	var freq: float = float(cfg.get("frequency", 0.05))
+	var threshold: float = float(cfg.get("threshold", 0.6))
+	for y in range(height):
+		for x in range(width):
+			var i: int = y * width + x
+			if terrain[i] == LAND and _noise.get_noise_2d(float(x) * freq + 311.0, float(y) * freq - 97.0) > threshold:
+				terrain[i] = RIVER
+
+
+# Weighted regions: each tile joins the seed with the smallest warped distance / size, so a region
+# of size 160 grows about twice as wide as one of 80. Borders wobble with noise.
+func _gen_regions(world: Dictionary) -> void:
+	district_types.clear()
+	district_names.clear()
+	region_resources.clear()
+	region_deposits.clear()
+	region_sizes = PackedFloat32Array()
+	var seeds: Array[Vector2] = []
+	for r_var in world.get("regions", []):
+		var r: Dictionary = r_var
+		district_types.append(str(r["type"]))
+		district_names.append(str(r.get("name", "")))
+		var at: Array = r["at"]
+		seeds.append(Vector2(float(at[0]) * float(width), float(at[1]) * float(height)))
+		region_sizes.append(float(r["size"]))
+		var res: Array[String] = []
+		for c in r.get("resources", []):
+			res.append(str(c))
+		region_resources.append(res)
+		var deps: Array[String] = []
+		for d in r.get("deposits", []):
+			deps.append(str(d))
+		region_deposits.append(deps)
+	var warp: float = float(world.get("region_warp", 10.0))
+	for y in range(height):
+		for x in range(width):
+			var i: int = y * width + x
+			if terrain[i] == SEA:
+				continue
+			var p: Vector2 = Vector2(x, y) + Vector2(
+				_noise.get_noise_2d(float(x) * 0.02, float(y) * 0.02 + 50.0) * warp,
+				_noise.get_noise_2d(float(x) * 0.02 + 70.0, float(y) * 0.02) * warp)
+			var best: int = 0
+			var best_d: float = INF
+			for k in range(seeds.size()):
+				var d: float = p.distance_to(seeds[k]) / region_sizes[k]
+				if d < best_d:
+					best_d = d
+					best = k
+			district_of[i] = best
+	district_sizes = PackedInt32Array()
+	district_sizes.resize(district_types.size())
+	for i2 in range(width * height):
+		if district_of[i2] >= 0:
+			district_sizes[district_of[i2]] += 1
+
+
+# Ridges of rock from ridged noise; every region that has ore (iron, coal, limestone) gets at least
+# one massif, because that ore is only found at the foot of a mountain.
+func _gen_mountains(world: Dictionary) -> void:
+	var cfg: Dictionary = world.get("mountains", {})
+	if cfg.is_empty():
+		return
+	var freq: float = float(cfg.get("frequency", 0.02))
+	var ridge: float = float(cfg.get("ridge", 0.9))
+	var mask_freq: float = float(cfg.get("mask_frequency", 0.008))
+	var mask_min: float = float(cfg.get("mask", 0.1))
+	var coast_gap: int = int(cfg.get("coast_gap", 4))
+	for y in range(height):
+		for x in range(width):
+			var i: int = y * width + x
+			if terrain[i] != LAND:
+				continue
+			var v: float = 1.0 - absf(_noise.get_noise_2d(float(x) * freq + 900.0, float(y) * freq - 300.0))
+			var m: float = _noise.get_noise_2d(float(x) * mask_freq - 50.0, float(y) * mask_freq + 777.0)
+			if v > ridge and m > mask_min and _far_from_water(Vector2i(x, y), coast_gap):
+				terrain[i] = MOUNTAIN
+	var ore: Array = cfg.get("ore_kinds", ["iron", "coal", "stone"])
+	var massif: int = int(cfg.get("massif_tiles", 70))
+	var counts: PackedInt32Array = PackedInt32Array()
+	counts.resize(district_types.size())
+	for i2 in range(width * height):
+		if terrain[i2] == MOUNTAIN and district_of[i2] >= 0:
+			counts[district_of[i2]] += 1
+	for r in range(district_types.size()):
+		var needs: bool = false
+		for k in region_deposits[r]:
+			if ore.has(str(k)):
+				needs = true
+		if not needs or counts[r] >= massif / 2:
+			continue
+		var start: Vector2i = district_centers_guess(r)
+		var blob: Array[int] = [start.y * width + start.x]
+		var guard: int = 0
+		while blob.size() < massif and guard < massif * 12:
+			guard += 1
+			var from: int = blob[_rng.randi() % blob.size()]
+			var nbrs: Array[int] = _neighbors_i(from)
+			var nb: int = nbrs[_rng.randi() % nbrs.size()]
+			if terrain[nb] == LAND and district_of[nb] == r and not blob.has(nb) and _far_from_water(Vector2i(nb % width, nb / width), coast_gap):
+				blob.append(nb)
+		if blob.size() > 4:
+			for t in blob:
+				terrain[t] = MOUNTAIN
+
+
+func _far_from_water(t: Vector2i, gap: int) -> bool:
+	for dy in range(-gap, gap + 1, 2):
+		for dx in range(-gap, gap + 1, 2):
+			var n: Vector2i = t + Vector2i(dx, dy)
+			if not in_bounds(n) or terrain[_i(n)] == SEA or terrain[_i(n)] == RIVER:
+				return false
+	return true
+
+
+# A land tile of the region well inside it (its seed area), for placing a massif.
+func district_centers_guess(region: int) -> Vector2i:
+	var sum: Vector2 = Vector2.ZERO
+	var n: int = 0
+	for i in range(width * height):
+		if district_of[i] == region and terrain[i] == LAND:
+			sum += Vector2(i % width, i / width)
+			n += 1
+	var mean: Vector2i = Vector2i((sum / float(maxi(1, n))).round())
+	var best: Vector2i = mean
+	var best_d: int = 1 << 30
+	for i2 in range(width * height):
+		if district_of[i2] == region and terrain[i2] == LAND and _far_from_water(Vector2i(i2 % width, i2 / width), 4):
+			var p: Vector2i = Vector2i(i2 % width, i2 / width) - mean
+			var d: int = p.x * p.x + p.y * p.y
+			if d < best_d:
+				best_d = d
+				best = Vector2i(i2 % width, i2 / width)
+	return best
+
+
+func is_mountain(t: Vector2i) -> bool:
+	return in_bounds(t) and terrain[_i(t)] == MOUNTAIN
+
+
+# True if any tile of the rect touches a mountain (side by side).
+func touches_mountain(rect: Rect2i) -> bool:
+	for y in range(rect.position.y - 1, rect.end.y + 1):
+		for x in range(rect.position.x - 1, rect.end.x + 1):
+			var inside: bool = x >= rect.position.x and x < rect.end.x and y >= rect.position.y and y < rect.end.y
+			var corner: bool = (x < rect.position.x or x >= rect.end.x) and (y < rect.position.y or y >= rect.end.y)
+			if not inside and not corner and is_mountain(Vector2i(x, y)):
+				return true
+	return false
+
+
+func _gen_forest(cfg: Dictionary) -> void:
+	if cfg.is_empty():
+		return
+	var freq: float = float(cfg.get("frequency", 0.03))
+	var threshold: float = float(cfg.get("threshold", 0.1))
+	var detail: float = float(cfg.get("detail", 0.3))
+	for y in range(height):
+		for x in range(width):
+			var i: int = y * width + x
+			if terrain[i] != LAND:
+				continue
+			var v: float = _noise.get_noise_2d(float(x) * freq - 400.0, float(y) * freq + 230.0) + _noise.get_noise_2d(float(x) * 0.3, float(y) * 0.3) * detail
+			if v > threshold:
+				forest[i] = 1
+
+
+# Blobs of each mineral the region lists: clay everywhere, rarer kinds where the map says so.
+func _gen_deposits(world: Dictionary) -> void:
+	var blobs: Dictionary = world.get("deposit_blobs", {})
+	var clay_cfg: Array = blobs.get("clay", [4, 5, 9])
+	var rare_cfg: Array = blobs.get("rare", [3, 4, 8])
+	var ore: Array = (world.get("mountains", {}) as Dictionary).get("ore_kinds", [])
+	var tiles_of: Array = [] # region -> Array[int] land tiles
+	var foot_of: Array = [] # region -> Array[int] land tiles beside a mountain
+	for _k in range(district_types.size()):
+		tiles_of.append([])
+		foot_of.append([])
+	for i in range(width * height):
+		if terrain[i] == LAND and district_of[i] >= 0:
+			(tiles_of[district_of[i]] as Array).append(i)
+			for n in _neighbors_i(i):
+				if terrain[n] == MOUNTAIN:
+					(foot_of[district_of[i]] as Array).append(i)
+					break
+	for r in range(district_types.size()):
+		var land: Array = tiles_of[r]
+		if land.is_empty():
+			continue
+		for kind in region_deposits[r]:
+			var kind_index: int = deposit_kinds.find(str(kind))
+			if kind_index < 0:
+				continue
+			var cfg: Array = clay_cfg if str(kind) == "clay" else rare_cfg
+			var at_foot: bool = ore.has(str(kind)) and not (foot_of[r] as Array).is_empty()
+			var pool: Array = foot_of[r] if at_foot else land
+			for _b in range(int(cfg[0])):
+				var start: int = int(pool[_rng.randi() % pool.size()])
+				var want: int = _rng.randi_range(int(cfg[1]), int(cfg[2]))
+				var blob: Array[int] = [start]
+				var guard: int = 0
+				while blob.size() < want and guard < want * 8:
+					guard += 1
+					var from: int = blob[_rng.randi() % blob.size()]
+					var nbrs: Array[int] = _neighbors_i(from)
+					var nb: int = nbrs[_rng.randi() % nbrs.size()]
+					if terrain[nb] == LAND and district_of[nb] == r and not blob.has(nb) and (not at_foot or _near_mountain(nb)):
+						blob.append(nb)
+				for t in blob:
+					deposit[t] = kind_index + 1
+					forest[t] = 0
+
+
+func _near_mountain(i: int) -> bool:
+	for n in _neighbors_i(i):
+		if terrain[n] == MOUNTAIN:
+			return true
+		for n2 in _neighbors_i(n):
+			if terrain[n2] == MOUNTAIN:
+				return true
+	return false
+
+
+func forest_at(t: Vector2i) -> bool:
+	return in_bounds(t) and forest[_i(t)] == 1
+
+
+# Mineral kind under the tile ("" if none).
+func deposit_at(t: Vector2i) -> String:
+	if not in_bounds(t) or deposit.is_empty():
+		return ""
+	var v: int = deposit[_i(t)]
+	return deposit_kinds[v - 1] if v > 0 and v <= deposit_kinds.size() else ""
+
+
+func region_has_resource(region: int, resource: String) -> bool:
+	return region >= 0 and region < region_resources.size() and (region_resources[region] as Array).has(resource)
+
+
+func road_owner_at(t: Vector2i) -> int:
+	return road_owner[_i(t)] if in_bounds(t) and not road_owner.is_empty() else -1
+
+
+var _path_len: Dictionary = {} # (from, to) tile index pair -> road tiles to drive, for this road_version
+var _path_len_version: int = -1
+
+
+# How far a truck really drives from road tile a to road tile b (1 << 29 if no road joins them).
+# Cached until the roads change.
+func path_length(a: Vector2i, b: Vector2i) -> int:
+	if a == b:
+		return 0
+	if _path_len_version != road_version:
+		_path_len.clear()
+		_path_len_version = road_version
+	var key: int = (_i(a) << 32) | _i(b)
+	if _path_len.has(key):
+		return int(_path_len[key])
+	var path: Array[Vector2i] = find_path(a, b)
+	var n: int = path.size() - 1 if path.size() > 1 else (1 << 29)
+	_path_len[key] = n
+	_path_len[(_i(b) << 32) | _i(a)] = n
+	return n
+
+
+var _comp: PackedInt32Array = PackedInt32Array()
+var _comp_version: int = -1
+
+
+# True if trucks can drive from road tile a to road tile b (same connected road network).
+func same_network(a: Vector2i, b: Vector2i) -> bool:
+	if not is_road(a) or not is_road(b):
+		return false
+	if _comp_version != road_version or _comp.size() != width * height:
+		_comp.resize(width * height)
+		_comp.fill(-1)
+		var next: int = 0
+		for start in range(width * height):
+			if roads[start] == 0 or _comp[start] >= 0:
+				continue
+			var stack: Array[int] = [start]
+			_comp[start] = next
+			while not stack.is_empty():
+				var i: int = stack.pop_back()
+				for n in _neighbors_i(i):
+					if roads[n] == 1 and _comp[n] < 0:
+						_comp[n] = next
+						stack.append(n)
+			next += 1
+		_comp_version = road_version
+	return _comp[_i(a)] == _comp[_i(b)]
+
+
+# Lays (owner >= 0) or lifts (owner < 0) a road tile of the regions world and updates pathfinding.
+func set_road(t: Vector2i, owner: int) -> void:
+	if not in_bounds(t):
+		return
+	var i: int = _i(t)
+	var on: bool = owner >= 0
+	roads[i] = 1 if on else 0
+	road_owner[i] = owner
+	if on and terrain[i] == RIVER:
+		if not bridges.has(t):
+			bridges.append(t)
+	else:
+		bridges.erase(t)
+	if _astar != null:
+		_astar.set_point_solid(t, not on)
+	road_version += 1
+
+
+var _road_cache: PackedInt32Array = PackedInt32Array()
+var _road_cache_version: int = -1
+
+
+# Road tiles as tile_index * 8 + owner: compact list for snapshots (cached per road_version).
+func road_list() -> PackedInt32Array:
+	if _road_cache_version == road_version:
+		return _road_cache
+	var out: PackedInt32Array = PackedInt32Array()
+	for i in range(roads.size()):
+		if roads[i] == 1:
+			out.append(i * 8 + maxi(0, road_owner[i]))
+	_road_cache = out
+	_road_cache_version = road_version
+	return out
+
+
+# Centre of each region: its own tile nearest to the mean (one pass, then a short spiral).
+func _compute_region_centers() -> void:
+	district_centers.clear()
+	var sums: Array[Vector2] = []
+	for _k in range(district_types.size()):
+		sums.append(Vector2.ZERO)
+	for i in range(width * height):
+		if district_of[i] >= 0:
+			sums[district_of[i]] += Vector2(i % width, i / width)
+	for k in range(district_types.size()):
+		var mean: Vector2i = Vector2i((sums[k] / float(maxi(1, district_sizes[k]))).round())
+		var found: Vector2i = mean
+		var done: bool = district_at(mean) == k and is_land(mean)
+		var r: int = 1
+		while not done and r < maxi(width, height):
+			for dy in range(-r, r + 1):
+				for dx in range(-r, r + 1):
+					if done or maxi(absi(dx), absi(dy)) != r:
+						continue
+					var t: Vector2i = mean + Vector2i(dx, dy)
+					if district_at(t) == k and is_land(t):
+						found = t
+						done = true
+			r += 1
+		district_centers.append(found)
+
+
+# Rebuilds every road from a snapshot list (client side).
+func apply_road_list(list: PackedInt32Array, version: int) -> void:
+	for i in range(roads.size()):
+		if roads[i] == 1:
+			set_road(Vector2i(i % width, i / width), -1)
+	for v in list:
+		var idx: int = v >> 3
+		set_road(Vector2i(idx % width, idx / width), v & 7)
+	road_version = version
 
 
 # ---------------------------------------------------------------- queries

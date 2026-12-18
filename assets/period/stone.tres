@@ -1,0 +1,10 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/period/stone_texture.tres" id="1_07cnw"]
+
+[resource]
+albedo_color = Color(0.7647059, 0.6862745, 0.5372549, 1)
+albedo_texture = ExtResource("1_07cnw")
+roughness = 0.92
+uv1_scale = Vector3(1.5, 1.5, 1.5)
+uv1_triplanar = true

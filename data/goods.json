@@ -10,5 +10,21 @@
   "raw_whiskey": {"name": "Молодой спирт", "color": [0.85, 0.75, 0.6], "illegal": true},
   "liquor": {"name": "Ликёр", "color": [0.9, 0.35, 0.55], "consumer": true, "illegal": true, "base_price": 45, "demand_per_1000_per_min": 10, "wealth_demand_exp": 0.4, "importance": 0.0, "demand_by_phase": {"dawn": 0.2, "day": 0.4, "dusk": 1.4, "night": 1.6}},
   "whiskey": {"name": "Виски", "color": [0.85, 0.55, 0.2], "consumer": true, "illegal": true, "base_price": 90, "demand_per_1000_per_min": 6, "wealth_demand_exp": 0.3, "importance": 0.0, "demand_by_phase": {"dawn": 0.1, "day": 0.3, "dusk": 1.3, "night": 1.8}},
-  "moonshine": {"name": "Самогон", "color": [0.72, 0.45, 0.9], "consumer": true, "illegal": true, "base_price": 30, "demand_per_1000_per_min": 16, "wealth_demand_exp": 0.3, "importance": 0.0, "demand_by_phase": {"dawn": 0.2, "day": 0.35, "dusk": 1.3, "night": 1.8}}
+  "moonshine": {"name": "Самогон", "color": [0.72, 0.45, 0.9], "consumer": true, "illegal": true, "base_price": 30, "demand_per_1000_per_min": 16, "wealth_demand_exp": 0.3, "importance": 0.0, "demand_by_phase": {"dawn": 0.2, "day": 0.35, "dusk": 1.3, "night": 1.8}},
+  "_regions": "Goods of the «Регионы» mode (data/regions.json): building materials, the villagers' bread and clothes, raw minerals. Residents there take goods from the player's storehouses through a market, so these need no city prices.",
+  "logs": {"name": "Брёвна", "color": [0.55, 0.38, 0.22]},
+  "wood": {"name": "Доски", "color": [0.72, 0.52, 0.3]},
+  "clay": {"name": "Глина", "color": [0.7, 0.45, 0.32]},
+  "brick": {"name": "Кирпич", "color": [0.72, 0.3, 0.22]},
+  "wheat": {"name": "Пшеница", "color": [0.93, 0.82, 0.45]},
+  "bread": {"name": "Хлеб", "color": [0.85, 0.6, 0.3]},
+  "wool": {"name": "Шерсть", "color": [0.92, 0.9, 0.84]},
+  "clothes": {"name": "Одежда", "color": [0.45, 0.5, 0.75]},
+  "iron_ore": {"name": "Железная руда", "color": [0.55, 0.4, 0.38]},
+  "coal": {"name": "Уголь", "color": [0.2, 0.2, 0.22]},
+  "steel": {"name": "Сталь", "color": [0.62, 0.66, 0.72]},
+  "stone": {"name": "Известняк", "color": [0.8, 0.78, 0.7]},
+  "concrete": {"name": "Бетон", "color": [0.6, 0.6, 0.58]},
+  "sand": {"name": "Песок", "color": [0.9, 0.82, 0.6]},
+  "glass": {"name": "Стекло", "color": [0.6, 0.85, 0.9]}
 }

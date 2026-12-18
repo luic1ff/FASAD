@@ -17,3 +17,10 @@
 |---|---|---|---|
 | Playfair Display (`assets/fonts/PlayfairDisplay.ttf`, titles) | The Playfair Display Project Authors | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) | https://github.com/google/fonts/tree/main/ofl/playfairdisplay |
 | Oswald (`assets/fonts/Oswald.ttf`, interface text) | The Oswald Project Authors | SIL Open Font License 1.1 (`assets/fonts/OFL-Oswald.txt`) | https://github.com/google/fonts/tree/main/ofl/oswald |
+
+
+## Icons
+
+| Asset | Authors | License | Source |
+|---|---|---|---|
+| HUD icons of the «Регионы» mode (`assets/icons/*.svg`: goods, resident tiers, tools) | Delapouite, Lorc, Faithtoken | CC BY 3.0 | https://game-icons.net |

@@ -6,6 +6,12 @@ const GOODS_PATH: String = "res://data/goods.json"
 const BUILDINGS_PATH: String = "res://data/buildings.json"
 const CITY_MAP_PATH: String = "res://data/city_map.json"
 const POPULATION_PATH: String = "res://data/population.json"
+# «Регионы» mode: its own buildings, world and balance (underground rooms still come from BUILDINGS_PATH).
+const REGION_BUILDINGS_PATH: String = "res://data/region_buildings.json"
+const WORLD_MAP_PATH: String = "res://data/world_map.json"
+const REGIONS_PATH: String = "res://data/regions.json"
+const MODE_CITY: String = "city"
+const MODE_REGIONS: String = "regions"
 
 const REQUIRED_BALANCE_KEYS: Array[String] = [
 	"tick_rate", "sim_speeds", "start_money", "start_trucks", "max_trucks", "truck_cost",
@@ -29,6 +35,9 @@ var goods: Dictionary = {}
 var buildings: Dictionary = {}
 var city: Dictionary = {}
 var population: Dictionary = {}
+var mode: String = MODE_CITY
+var regions: Dictionary = {} # data/regions.json («Регионы» mode only)
+var region_tiers: Array = [] # resident tiers of the «Регионы» mode, lowest first
 var tiers: Array = [] # resident tiers, lowest first (population.json)
 var tick_rate: int = 1
 var consumer_goods: Array[String] = []
@@ -40,7 +49,10 @@ var _offers: Dictionary = {} # type_id -> Array[String] goods trucks may take aw
 var _accepts: Dictionary = {} # type_id -> Array[String] goods it can store
 
 
-func load_all() -> bool:
+# mode "city" (default) or "regions": the regions mode swaps the street buildings and the map
+# (`city` then holds data/world_map.json) and adds data/regions.json.
+func load_all(game_mode: String = MODE_CITY) -> bool:
+	mode = game_mode
 	balance = _load_json(BALANCE_PATH)
 	goods = _strip_comments(_load_json(GOODS_PATH))
 	buildings = _strip_comments(_load_json(BUILDINGS_PATH))
@@ -51,6 +63,21 @@ func load_all() -> bool:
 	tiers = population.get("tiers", [])
 	if not _validate():
 		return false
+	if mode == MODE_REGIONS:
+		var street: Dictionary = _strip_comments(_load_json(REGION_BUILDINGS_PATH))
+		city = _load_json(WORLD_MAP_PATH)
+		regions = _strip_comments(_load_json(REGIONS_PATH))
+		if street.is_empty() or city.is_empty() or regions.is_empty():
+			return false
+		for type_id in buildings.keys(): # keep the underground rooms, swap everything on the street
+			if str((buildings[type_id] as Dictionary).get("layer", "")) == "basement":
+				street[type_id] = buildings[type_id]
+		buildings = street
+		region_tiers = regions.get("tiers", [])
+		if not _validate_regions():
+			return false
+	elif mode != MODE_CITY:
+		return _fail("unknown game mode '%s'" % mode)
 	tick_rate = int(balance["tick_rate"])
 	_index_goods_and_buildings()
 	return true
@@ -174,6 +201,96 @@ func _validate() -> bool:
 	if not buildings.has("hq"):
 		return _fail("buildings.json must define 'hq'")
 	return true
+
+
+func _validate_regions() -> bool:
+	for key in ["start_money", "start_trucks", "road_cost", "bridge_cost", "road_max_per_command", "workforce_per_resident",
+			"min_fill", "residents_per_sec", "tax_floor", "riot_below", "riot_grace_sec", "satisfaction_window_sec", "upgrade_satisfaction", "upgrade_fill"]:
+		if not _is_number(regions.get(key, null)) or float(regions[key]) < 0.0:
+			return _fail("regions.json needs non-negative '%s'" % key)
+	if region_tiers.is_empty():
+		return _fail("regions.json must list tiers")
+	var services: Array[String] = []
+	for type_id in buildings.keys():
+		var b: Dictionary = buildings[type_id]
+		for key in ["cost", "upkeep_per_min", "storage", "height"]:
+			if not _is_number(b.get(key, null)):
+				return _fail("building '%s' needs numeric '%s'" % [type_id, key])
+		for good_id in (b.get("materials", {}) as Dictionary).keys():
+			if not goods.has(good_id):
+				return _fail("building '%s' needs unknown material '%s'" % [type_id, good_id])
+		for side in ["inputs", "outputs"]:
+			for good_id2 in ((b.get("recipe", {}) as Dictionary).get(side, {}) as Dictionary).keys():
+				if not goods.has(good_id2):
+					return _fail("building '%s' uses unknown good '%s'" % [type_id, good_id2])
+		if b.has("service"):
+			services.append(str((b["service"] as Dictionary).get("need", "")))
+		if b.has("deposit") and not (regions.get("deposits", {}) as Dictionary).has(str(b["deposit"])):
+			return _fail("building '%s' needs unknown deposit '%s'" % [type_id, str(b["deposit"])])
+		if int(b.get("workforce", 0)) < 0 or int(b.get("workforce", 0)) >= region_tiers.size():
+			return _fail("building '%s' has a bad workforce tier" % type_id)
+	if not buildings.has("town_hall") or not buildings.has("house"):
+		return _fail("region_buildings.json must define 'town_hall' and 'house'")
+	for t_var in region_tiers:
+		var t: Dictionary = t_var
+		if not _is_number(t.get("capacity", null)) or not _is_number(t.get("tax", null)):
+			return _fail("region tier '%s' needs numeric capacity and tax" % str(t.get("name", "?")))
+		for good_id in (t.get("goods", {}) as Dictionary).keys():
+			if not goods.has(good_id):
+				return _fail("region tier '%s' needs unknown good '%s'" % [str(t.get("name", "?")), good_id])
+		for need in t.get("services", []):
+			if not services.has(str(need)):
+				return _fail("region tier '%s' needs service '%s' that no building gives" % [str(t.get("name", "?")), str(need)])
+		for good_id2 in (t.get("upgrade", {}) as Dictionary).keys():
+			if not goods.has(good_id2):
+				return _fail("region tier upgrade needs unknown good '%s'" % good_id2)
+	if (regions.get("town_hall_levels", []) as Array).is_empty():
+		return _fail("regions.json must list town_hall_levels")
+	if (city.get("regions", []) as Array).is_empty() or (city.get("size", []) as Array).size() != 2:
+		return _fail("world_map.json needs 'regions' and 'size' [w, h]")
+	var types: Dictionary = city.get("district_types", {})
+	for r_var in city.get("regions", []):
+		var r: Dictionary = r_var
+		if not types.has(str(r.get("type", ""))) or (r.get("at", []) as Array).size() != 2 or not _is_number(r.get("size", null)):
+			return _fail("bad region in world_map.json: " + str(r))
+		for dep in r.get("deposits", []):
+			if not (regions.get("deposits", {}) as Dictionary).has(str(dep)):
+				return _fail("region '%s' has unknown deposit '%s'" % [str(r.get("name", "")), str(dep)])
+	return true
+
+
+func is_regions() -> bool:
+	return mode == MODE_REGIONS
+
+
+func reg_f(key: String) -> float:
+	return float(regions[key])
+
+
+func reg_i(key: String) -> int:
+	return roundi(float(regions[key]))
+
+
+func region_tier(index: int) -> Dictionary:
+	return region_tiers[clampi(index, 0, region_tiers.size() - 1)]
+
+
+func region_tier_count() -> int:
+	return region_tiers.size()
+
+
+# Town hall level (1-based) -> {r_in, r_out, minis, upgrade, need_tier, need_houses}.
+func hall_level(level: int) -> Dictionary:
+	var levels: Array = regions.get("town_hall_levels", [])
+	return levels[clampi(level - 1, 0, levels.size() - 1)]
+
+
+func hall_level_count() -> int:
+	return (regions.get("town_hall_levels", []) as Array).size()
+
+
+func materials_of(type_id: String) -> Dictionary:
+	return building_def(type_id).get("materials", {})
 
 
 func _index_goods_and_buildings() -> void:

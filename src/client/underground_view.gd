@@ -31,6 +31,7 @@ var _ghost: MeshInstance3D = null
 var _ghost_mat: StandardMaterial3D = null
 var _rect_mm: MultiMeshInstance3D = null
 var _lantern: DirectionalLight3D = null
+var _timber: Node3D = null
 
 
 func top_y() -> float:
@@ -128,6 +129,10 @@ func _mat(c: Color, emission: float = 0.0, metallic: float = 0.0) -> StandardMat
 	m.albedo_color = c
 	m.roughness = 0.6 if metallic > 0.0 else 0.85
 	m.metallic = metallic
+	if c == WOOD or c == DARK_WOOD:
+		m.albedo_texture = load("res://assets/period/wood_texture.tres")
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3.ONE * 1.5
 	if emission > 0.0:
 		m.emission_enabled = true
 		m.emission = c
@@ -215,6 +220,7 @@ func _rebuild_dug(list: Array) -> void:
 			_rock.set_instance_transform(i2, Transform3D(Basis().scaled(Vector3(1.0, floor_h / ROCK_H, 1.0)), Vector3(xf.origin.x, FLOOR_Y + floor_h * 0.5 + 0.02, xf.origin.z)))
 			_rock.set_instance_color(i2, Color(0.78, 0.6, 0.4) * (0.9 + 0.1 * float((t2.x * 7 + t2.y * 3) % 3)))
 	dug = fresh
+	_rebuild_timber()
 	# Bulbs along the tunnels: a warm dot every other tile.
 	if _bulbs != null:
 		_bulbs.queue_free()
@@ -238,6 +244,36 @@ func _rebuild_dug(list: Array) -> void:
 		_bulbs = _add_mmi(mm, false)
 
 
+func _rebuild_timber() -> void:
+	if _timber != null:
+		_timber.queue_free()
+	_timber = Node3D.new()
+	add_child(_timber)
+	var transforms: Array[Transform3D] = []
+	for value in dug.keys():
+		var t: Vector2i = value
+		if (t.x + t.y) % 2 != 0:
+			continue
+		var p: Vector3 = _world(t) + Vector3(0,FLOOR_Y,0)
+		# Cutaway framing leaves the centre open so rooms and paths remain readable.
+		for side in [-1.0,1.0]:
+			transforms.append(Transform3D(Basis().scaled(Vector3(0.10,0.95,0.10)),p+Vector3(side*tile*0.43,0.475,0)))
+		transforms.append(Transform3D(Basis().scaled(Vector3(tile*0.92,0.10,0.10)),p+Vector3(0,0.98,0)))
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = Vector3.ONE
+	mesh.material = load("res://assets/period/wood.tres")
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i,transforms[i])
+	var mi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.layers = LAYER
+	_timber.add_child(mi)
+
+
 func _refresh_rooms(rooms: Array) -> void:
 	var seen: Dictionary = {}
 	for e_var in rooms:
@@ -250,12 +286,15 @@ func _refresh_rooms(rooms: Array) -> void:
 		var lbl: Label3D = node.get_node("Label")
 		var status: String = str(e.get("status", "ok"))
 		var data: Object = view.get("data")
-		var name_txt: String = str((data.call("building_def", str(e["type"])) as Dictionary).get("name", ""))
+		var def: Dictionary = data.call("building_def", str(e["type"]))
+		var name_txt: String = str(def.get("short", def["name"]))
 		var extra: String = ""
 		if not bool(e.get("hatch", true)):
-			extra = " · нет люка"
+			extra = "\nНет люка"
 		elif status != "ok":
-			extra = " · " + str(view.call("_status_word", status, e))
+			var hovered: Vector2i = view.get("hovered_tile")
+			var rect: Rect2i = view.call("building_rect", e)
+			extra = "\n" + str(view.call("_status_word", status, e)) if rect.has_point(hovered) else " !"
 		lbl.text = name_txt + extra
 		lbl.modulate = Color(1.0, 0.9, 0.7) if extra == "" else Color(1.0, 0.55, 0.4)
 	for id_var in _rooms.keys():
@@ -292,17 +331,19 @@ func _refresh_outlines(own: Array) -> void:
 				[Vector3(0.07, 0.04, d), Vector3(-w * 0.5, 0, 0)], [Vector3(0.07, 0.04, d), Vector3(w * 0.5, 0, 0)]]:
 			_box(root, side[0], side[1], c2, 1.5 if hatch else 0.3)
 		var l: Label3D = _label(26, Vector3(0, 0.5, 0))
-		l.text = str((data.call("building_def", str(e2["type"])) as Dictionary).get("name", "")) + ("  ⇩ люк" if hatch else "")
+		var def: Dictionary = data.call("building_def", str(e2["type"]))
+		l.text = str(def.get("short", def["name"])) + (" · люк" if hatch else "")
 		l.modulate = c2
 		root.add_child(l)
 
 
 func _label(size: int, pos: Vector3) -> Label3D:
 	var l: Label3D = Label3D.new()
+	l.font = preload("res://assets/fonts/Oswald.ttf")
 	l.font_size = size
-	l.outline_size = 8
-	l.outline_modulate = Color(0, 0, 0, 0.85)
-	l.pixel_size = 0.006
+	l.outline_size = 10
+	l.outline_modulate = Color("#071315")
+	l.pixel_size = 0.015
 	l.fixed_size = false
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
@@ -332,7 +373,8 @@ func make_props(type_id: String, size: Vector2i) -> Node3D:
 	var w: float = tile * float(size.x)
 	var d: float = tile * float(size.y)
 	# Brick-red rug marks the room's footprint.
-	_box(root, Vector3(w - 0.25, 0.03, d - 0.25), Vector3.ZERO, Color(0.32, 0.12, 0.1))
+	var floor_mesh: MeshInstance3D = _box(root, Vector3(w - 0.25, 0.03, d - 0.25), Vector3.ZERO, Color(0.32, 0.12, 0.1))
+	floor_mesh.material_override = load("res://assets/period/wood.tres")
 	var long_x: bool = size.x >= size.y
 	match type_id:
 		"mash_vat":

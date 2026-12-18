@@ -3,6 +3,9 @@ extends Node
 # used for headless screenshots: godot --path . --write-movie shot.png --quit-after 300 -- --autostart
 
 const AtmosphereScript = preload("res://src/client/atmosphere.gd")
+const RegionViewScript = preload("res://src/client/region_view.gd")
+const RegionHudScript = preload("res://src/client/ui/region_hud.gd")
+const Regions = preload("res://src/sim/regions.gd")
 # Demo city: each building goes to the free site nearest the player's HQ, like a player would place it.
 const DEMO_BUILDS: Array[String] = ["farm", "farm", "cannery", "grocery", "grocery"]
 
@@ -13,6 +16,18 @@ func _ready() -> void:
 	atmo.name = "Atmosphere"
 	add_child(atmo)
 	atmo.call("setup", (get_node("WorldEnvironment") as WorldEnvironment).environment, get_node("Moon"), get_node("CityView"))
+	# «Регионы»: its own world view and HUD; the city HUD keeps the menu and hands the screen over.
+	var region_view: Node3D = RegionViewScript.new()
+	region_view.name = "RegionView"
+	add_child(region_view)
+	var region_hud: CanvasLayer = RegionHudScript.new()
+	region_hud.name = "RegionHUD"
+	add_child(region_hud)
+	region_hud.call("setup", region_view, get_node("HUD"))
+	get_node("HUD").call("set_regions", region_view, region_hud)
+	if OS.get_cmdline_user_args().has("--regions"):
+		await _demo_regions(region_view)
+		return
 	if not OS.get_cmdline_user_args().has("--autostart"):
 		return
 	var net: Node = get_node("/root/NetService")
@@ -57,13 +72,112 @@ func _ready() -> void:
 			await _demo_underworld(net, view)
 		elif arg == "--under":
 			view.call("set_underground", true)
+		elif arg == "--journal": # screenshots: open the journal window
+			await get_tree().create_timer(1.5).timeout
+			get_node("HUD").call("_toggle_journal", true)
 		elif arg == "--underworld":
-			var btn: Button = get_node("HUD").get("_under_btn")
+			var btn: Button = get_node("HUD").get("_heat_btn")
 			btn.button_pressed = true
 		elif arg.begins_with("--pick="):
 			var q: PackedStringArray = arg.trim_prefix("--pick=").split(",")
 			await get_tree().create_timer(0.3).timeout
 			view.call("select_tile", Vector2i(int(q[0]), int(q[1])))
+
+
+# Screenshots of the regions mode: "-- --regions [--village] [--look=x,y,zoom] [--pick=x,y]".
+func _demo_regions(view: Node) -> void:
+	var net: Node = get_node("/root/NetService")
+	net.call("start_solo", "regions")
+	while not bool(view.call("is_active")):
+		await get_tree().process_frame
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	var ws: Object = net.get("_world_state")
+	var map: Object = ws.get("map")
+	var home: Vector2i = (map.get("start_tiles") as Array)[0]
+	if args.has("--village"):
+		net.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
+		await _frames(3)
+		var hy: int = home.y + 2
+		net.call("submit_intent", "build_road", {"x": home.x - 12, "y": hy, "x2": home.x + 13, "y2": hy})
+		await _frames(2)
+		for sx in [-9, -4, 5, 10]:
+			net.call("submit_intent", "build_road", {"x": home.x + int(sx), "y": hy - 6, "x2": home.x + int(sx), "y2": hy + 6})
+			await _frames(2)
+		net.call("submit_intent", "build_road", {"x": home.x - 9, "y": hy + 4, "x2": home.x + 10, "y2": hy + 4})
+		await _frames(2)
+		var plan: Array = [["lumberjack", Vector2i(11, -3)], ["lumber_camp", Vector2i(8, -3)], ["market", Vector2i(0, 3)], ["wheat_farm", Vector2i(-12, 6)],
+			["bakery", Vector2i(-7, 4)], ["sheep_farm", Vector2i(13, 6)], ["tailor", Vector2i(7, 4)]]
+		for i in range(12):
+			plan.append(["house", Vector2i(-3 + i % 6, 1 + (i / 6) * 2)])
+		var hall_stock: Object = ws.call("building", int((ws.get("players") as Array)[0].get("hq_id")))
+		(hall_stock.get("stock") as Dictionary)["wood"] = 60
+		for item in plan:
+			var site: Dictionary = _region_site(ws, str(item[0]), home + (item[1] as Vector2i))
+			if not site.is_empty():
+				net.call("submit_intent", "build", {"building_id": str(item[0]), "x": site["x"], "y": site["y"], "rot": site["rot"]})
+				await _frames(2)
+		net.call("request_set_speed", 3)
+	for arg in args:
+		if arg.begins_with("--look="):
+			var p: PackedStringArray = arg.trim_prefix("--look=").split(",")
+			await get_tree().create_timer(0.3).timeout
+			view.call("focus_tile", Vector2i(int(p[0]), int(p[1])) if int(p[0]) >= 0 else home)
+			get_node("CameraRig").set("_target_zoom", float(p[2]))
+			get_node("CameraRig").set("_current_zoom", float(p[2]))
+		elif arg.begins_with("--pitch="):
+			get_node("CameraRig").set("_target_pitch", float(arg.trim_prefix("--pitch=")))
+		elif arg.begins_with("--pick="):
+			var q: PackedStringArray = arg.trim_prefix("--pick=").split(",")
+			await get_tree().create_timer(2.0).timeout
+			view.call("select_tile", home + Vector2i(int(q[0]), int(q[1])))
+		elif arg.begins_with("--stats="): # screenshots: the statistics window on a tab (goods / people / money)
+			await get_tree().create_timer(3.0).timeout
+			get_node("RegionHUD").set("_stats_tab", arg.trim_prefix("--stats="))
+			get_node("RegionHUD").call("open_stats", -1)
+		elif arg == "--upgrade": # screenshots: bricks in the hall, then every ready house becomes Рабочие
+			await get_tree().create_timer(20.0).timeout
+			var hall2: Object = ws.call("building", int((ws.get("players") as Array)[0].get("hq_id")))
+			(hall2.get("stock") as Dictionary)["brick"] = 40
+			for _try in range(12):
+				for h_var in (ws.get("buildings") as Dictionary).values():
+					if str((h_var as Object).get("type_id")) == "house" and int((h_var as Object).get("tier")) == 0:
+						net.call("submit_intent", "upgrade_house", {"x": int((h_var as Object).get("tile").x), "y": int((h_var as Object).get("tile").y), "all": 1})
+						break
+				await get_tree().create_timer(4.0).timeout
+		elif arg.begins_with("--group="): # screenshots: open a chain's flyout in the build menu
+			await get_tree().create_timer(1.5).timeout
+			get_node("RegionHUD").call("_toggle", "group:" + arg.trim_prefix("--group="))
+		elif arg == "--nomap": # screenshots: close the start region map
+			await get_tree().create_timer(1.0).timeout
+			get_node("RegionHUD").call("toggle_map", false)
+		elif arg == "--plan": # screenshots: two blueprints next to the village and the planning tool on
+			await get_tree().create_timer(2.0).timeout
+			for k in range(2):
+				var site2: Dictionary = _region_site(ws, "wheat_farm", home + Vector2i(-12 + k * 3, -6))
+				if not site2.is_empty():
+					net.call("submit_intent", "build", {"building_id": "wheat_farm", "x": site2["x"], "y": site2["y"], "rot": site2["rot"], "blueprint": 1})
+					await _frames(2)
+			view.set("planning", true)
+		elif arg.begins_with("--mode="):
+			await get_tree().create_timer(0.5).timeout
+			view.call("set_mode", "build", arg.trim_prefix("--mode="))
+
+
+func _frames(n: int) -> void: # the server steps at the tick rate: give each intent time to land
+	await get_tree().create_timer(0.12 * float(n)).timeout
+
+
+func _region_site(ws: Object, type_id: String, near: Vector2i) -> Dictionary:
+	var commands: GDScript = load("res://src/sim/commands.gd")
+	for r in range(12):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				for rot in range(4):
+					if str(commands.call("build_block_reason", ws, 0, type_id, near + Vector2i(dx, dy), rot)) == "":
+						return {"x": near.x + dx, "y": near.y + dy, "rot": rot}
+	return {}
 
 
 func _demo_underworld(net: Node, view: Node) -> void:
