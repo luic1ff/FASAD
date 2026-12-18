@@ -7,8 +7,9 @@ services:
     container_name: fasad-lobby
     restart: unless-stopped
     environment:
-      MAX_ROOMS: "6"
-      IDLE_EXIT: "600"
+      MAX_ROOMS: "8"
+      IDLE_EXIT: "120"
+      FIRST_JOIN: "90"
     mem_limit: 3g
     networks:
       - traefik-network

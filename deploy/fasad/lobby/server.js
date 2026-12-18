@@ -16,7 +16,8 @@ const GAME_DIR = process.env.GAME_DIR || "/opt/fasad";
 const PORT_FROM = Number(process.env.ROOM_PORT_FROM || 7800);
 const PORT_TO = Number(process.env.ROOM_PORT_TO || 7815);
 const MAX_ROOMS = Number(process.env.MAX_ROOMS || 6);
-const IDLE_EXIT = String(process.env.IDLE_EXIT || 600);
+const IDLE_EXIT = String(process.env.IDLE_EXIT || 120); // after everybody left
+const FIRST_JOIN = String(process.env.FIRST_JOIN || 90); // nobody ever came in
 const START_TIMEOUT_MS = 30000;
 const CREATE_PER_MIN = 3; // per address
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I: codes are read aloud
@@ -61,14 +62,16 @@ function startRoom(mode) {
   if (!port) return null;
   const code = newCode();
   const args = ["--headless", "--path", GAME_DIR, "res://src/server/dedicated_main.tscn", "--",
-    `--port=${port}`, "--ws", `--idle-exit=${IDLE_EXIT}`];
+    `--port=${port}`, "--ws", `--idle-exit=${IDLE_EXIT}`, `--first-join=${FIRST_JOIN}`];
   if (mode === "regions") args.push("--mode=regions");
   const proc = spawn(GODOT, args, { stdio: ["ignore", "pipe", "pipe"] });
-  const room = { port, mode, proc, created: Date.now(), ready: false, waiters: [] };
+  const room = { port, mode, proc, created: Date.now(), ready: false, waiters: [], players: 0 };
   rooms.set(code, room);
   const onLine = (chunk) => {
     const text = chunk.toString();
     process.stdout.write(`[${code}] ${text}`);
+    const seen = text.match(/Dedicated: players (\d+)/g);
+    if (seen) room.players = Number(seen[seen.length - 1].split(" ").pop());
     if (!room.ready && text.includes("Dedicated: listening")) {
       room.ready = true;
       room.waiters.splice(0).forEach((w) => w(true));
@@ -83,6 +86,21 @@ function startRoom(mode) {
   });
   console.log(`[${code}] room opened: ${mode}, port ${port}`);
   return code;
+}
+
+// Full house: close the oldest room nobody is in (a game abandoned a minute ago, a room never joined).
+function evictEmptyRoom() {
+  let oldest = null;
+  for (const [code, r] of rooms) {
+    if (r.players === 0 && r.ready && (!oldest || r.created < oldest[1].created)) oldest = [code, r];
+  }
+  if (!oldest) return Promise.resolve(false);
+  console.log(`[${oldest[0]}] closed to make room`);
+  return new Promise((resolve) => {
+    oldest[1].proc.once("exit", () => resolve(true));
+    oldest[1].proc.kill("SIGTERM");
+    setTimeout(() => resolve(!rooms.has(oldest[0])), 3000);
+  });
 }
 
 function whenReady(room) {
@@ -107,7 +125,7 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://lobby");
   if (req.method === "GET" && url.pathname === "/api/health") {
-    return reply(res, 200, { ok: true, rooms: rooms.size, max: MAX_ROOMS });
+    return reply(res, 200, { ok: true, rooms: rooms.size, max: MAX_ROOMS, empty: [...rooms.values()].filter((r) => r.players === 0).length });
   }
   if (req.method === "POST" && url.pathname === "/api/rooms") {
     let mode = "city";
@@ -116,7 +134,8 @@ const server = http.createServer(async (req, res) => {
       if (body.mode === "regions") mode = "regions";
     } catch (_) { /* default mode */ }
     if (rateLimited(clientIp(req))) return reply(res, 429, { error: "Слишком часто: подождите минуту" });
-    if (rooms.size >= MAX_ROOMS) return reply(res, 503, { error: "Все комнаты заняты, попробуйте позже" });
+    if (rooms.size >= MAX_ROOMS) await evictEmptyRoom();
+    if (rooms.size >= MAX_ROOMS) return reply(res, 503, { error: "Все комнаты заняты игроками, попробуйте позже" });
     const code = startRoom(mode);
     if (!code) return reply(res, 503, { error: "Нет свободных комнат" });
     const ok = await whenReady(rooms.get(code) || { ready: false, waiters: [] });
@@ -127,7 +146,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && m) {
     const room = rooms.get(m[1]);
     if (!room) return reply(res, 404, { error: "Комната не найдена" });
-    return reply(res, 200, { code: m[1], mode: room.mode, age: Math.round((Date.now() - room.created) / 1000) });
+    return reply(res, 200, { code: m[1], mode: room.mode, players: room.players, age: Math.round((Date.now() - room.created) / 1000) });
   }
   reply(res, 404, { error: "not found" });
 });

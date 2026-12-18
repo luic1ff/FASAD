@@ -31,6 +31,7 @@ var ready_world: bool = false
 var mode: String = "select" # "select" | "build" | "road" | "demolish" | "found" | "move" | "copy" | "upgrade"
 var planning: bool = false # blueprints instead of buildings: placed free, built later
 var move_id: int = -1 # "move": the building picked up, -1 while choosing one
+var _click_guard_ms: int = 0 # clicks before this time are ignored (the click that closed a menu or map)
 var build_type: String = ""
 var selected_tile: Vector2i = Vector2i(-1, -1)
 var hovered_tile: Vector2i = Vector2i(-1, -1)
@@ -1234,6 +1235,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_left_click() -> void:
 	if not map.in_bounds(hovered_tile):
 		return
+	if Time.get_ticks_msec() < _click_guard_ms:
+		return
 	match mode:
 		"found":
 			if hover_block_reason == "":
@@ -1290,6 +1293,7 @@ func set_mode(new_mode: String, type_id: String) -> void:
 	build_type = type_id
 	build_rot = -1
 	move_id = -1
+	_click_guard_ms = Time.get_ticks_msec() + 300
 	_road_start = Vector2i(-1, -1)
 	if ready_world:
 		_show_road_preview([])
@@ -1317,6 +1321,7 @@ func select_tile(tile: Vector2i) -> void:
 
 
 func focus_tile(tile: Vector2i) -> void:
+	_click_guard_ms = Time.get_ticks_msec() + 400 # the click that moved the camera must not also build
 	if _camera_rig != null:
 		_camera_rig.call("focus_on", tile_to_world(Vector2(tile)))
 

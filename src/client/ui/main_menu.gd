@@ -233,20 +233,36 @@ func _build_network() -> void:
 	_action(_network, "Назад", back)
 
 
+var _creating: bool = false
+
+
 func _create_room() -> void:
+	if _creating: # one room per click: repeated clicks while waiting must not open more
+		return
+	_creating = true
 	set_status("Создаём комнату...")
+	if not _engine_ok():
+		set_status("Нужен Godot 4.8: у вас %s. С другой версией сетевая игра не соединится." % Engine.get_version_info().string)
 	_http.cancel_request()
 	var err: Error = _http.request(LOBBY_URL + "/api/rooms", ["content-type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"mode": _online_mode}))
 	if err != OK:
+		_creating = false
 		set_status("Нет связи с сервером (%d)" % err)
 		return
 	var res: Array = await _http.request_completed
+	_creating = false
 	var body: Variant = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
 	var data: Dictionary = body if body is Dictionary else {}
 	if int(res[1]) != 201 or not data.has("code"):
 		set_status(str(data.get("error", "Сервер не ответил (%d)" % int(res[1]))))
 		return
 	_enter_room(str(data["code"]))
+
+
+# The server runs Godot 4.8: another engine version cannot talk to it.
+static func _engine_ok() -> bool:
+	var v: Dictionary = Engine.get_version_info()
+	return int(v.get("major", 0)) == 4 and int(v.get("minor", 0)) == 8
 
 
 func _join_room() -> void:
@@ -360,12 +376,12 @@ func _start_or_resume() -> void:
 # Which game to start: the shared city as before, or the regions world (DESIGN.md §4.1).
 func _build_modes() -> void:
 	_headline(_modes, "Режим игры")
-	_solo_mode_first = _action(_modes, "Город", func() -> void: _net.call("start_solo", "city"), true)
-	var city_note: Label = _text(_modes, "Один большой город на районы: строитесь среди жителей.", 15)
-	city_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_action(_modes, "Регионы", func() -> void: _net.call("start_solo", "regions"), true)
-	var reg_note: Label = _text(_modes, "Большой мир из регионов: основываете город с деревни, сами строите дома и дороги.", 15)
+	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void: _net.call("start_solo", "regions"), true)
+	var reg_note: Label = _text(_modes, "Большой мир из регионов: сами ставите ратушу где хотите, строите дома и дороги с деревни.", 15)
 	reg_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_action(_modes, "Город  ·  старый режим", func() -> void: _net.call("start_solo", "city"))
+	var city_note: Label = _text(_modes, "Готовый город на районы: контора стоит сразу, строите на свободных участках.", 15)
+	city_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action(_modes, "Назад", back)
 
 

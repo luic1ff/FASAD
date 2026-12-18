@@ -510,6 +510,16 @@ func _refresh_sun() -> void:
 		"всегда полдень" if frozen else "смена дня и ночи", "вернуть смену дня и ночи" if frozen else "оставить полдень"]
 
 
+func _has_own_road() -> bool:
+	var map: Object = _view.get("map")
+	var list: PackedInt32Array = (_view.get("snapshot") as Dictionary).get("roads", PackedInt32Array())
+	var me: int = int(_view.get("local_player_id"))
+	for v in list:
+		if (v & 7) == me:
+			return true
+	return false
+
+
 func _on_speed(s: int) -> void:
 	if s == 0:
 		_net.call("request_toggle_pause")
@@ -611,8 +621,8 @@ func _icon_button(icon: String, tip: String, cb: Callable, side: float = 44.0) -
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.tooltip_text = tip
 	var path: String = "res://assets/icons/ui_%s.svg" % icon
-	if ResourceLoader.exists(path):
-		b.icon = load(path) as Texture2D
+	if GlyphScript.icon_texture(path) != null:
+		b.icon = GlyphScript.icon_texture(path)
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.add_theme_constant_override("icon_max_width", roundi(side * 0.62))
@@ -934,7 +944,7 @@ func _card(key: String, index: int) -> Button:
 			price.add_child(_label("$%d" % _data.bal_i("truck_cost"), 13, GOLD))
 		"train", "ship":
 			var path: String = "res://assets/icons/ui_%s.svg" % ("train" if key == "train" else "transport")
-			tr.texture = load(path) as Texture2D
+			tr.texture = GlyphScript.icon_texture(path)
 			tr.modulate = Color(1, 1, 1, 0.4)
 			name = "Поезд" if key == "train" else "Корабль"
 			price.add_child(_label("скоро", 13, MUTED))
@@ -1647,6 +1657,9 @@ func _process(delta: float) -> void:
 			_refresh_found()
 		_:
 			text = ""
+			var me: Dictionary = _view.call("my_player")
+			if bool(me.get("has_town", false)) and not _has_own_road():
+				text = "Первый шаг: проложите дорогу от ратуши (карточка «Дорога», зажмите и тяните). Все здания ставятся фасадом к дороге."
 	_hint.text = text
 	_hint.visible = text != ""
 	_hint_row.visible = _hint.visible or int(_view.call("blueprint_count")) > 0

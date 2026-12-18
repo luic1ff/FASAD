@@ -13,6 +13,25 @@ var tint: Color = Color.WHITE
 var _tex: Texture2D = null
 
 
+static var _cache: Dictionary = {}
+
+
+# An SVG icon as a texture: the imported resource if the editor has imported it, otherwise rendered
+# straight from the file (a fresh checkout run before the first import still shows its icons).
+static func icon_texture(path: String) -> Texture2D:
+	if _cache.has(path):
+		return _cache[path]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	if tex == null and FileAccess.file_exists(path):
+		var img: Image = Image.new()
+		if img.load_svg_from_string(FileAccess.get_file_as_string(path), 2.0) == OK:
+			tex = ImageTexture.create_from_image(img)
+	_cache[path] = tex
+	return tex
+
+
 func setup(glyph_kind: String, glyph_key: String, color: Color = Color.WHITE, side: float = 22.0) -> Control:
 	kind = glyph_kind
 	key = glyph_key
@@ -29,7 +48,7 @@ func setup(glyph_kind: String, glyph_key: String, color: Color = Color.WHITE, si
 			file = "ui_people"
 		_:
 			file = "ui_" + key
-	_tex = load(ICON_DIR + file + ".svg") as Texture2D if ResourceLoader.exists(ICON_DIR + file + ".svg") else null
+	_tex = icon_texture(ICON_DIR + file + ".svg")
 	custom_minimum_size = Vector2(side, side)
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
