@@ -1,0 +1,641 @@
+{
+  "groups": {
+    "click": [
+      "res://assets/audio/sfx/interface/click_001.wav",
+      "res://assets/audio/sfx/interface/click_002.wav",
+      "res://assets/audio/sfx/interface/click_003.wav",
+      "res://assets/audio/sfx/interface/click_004.wav",
+      "res://assets/audio/sfx/interface/click_005.wav"
+    ],
+    "select": [
+      "res://assets/audio/sfx/interface/select_001.wav",
+      "res://assets/audio/sfx/interface/select_002.wav",
+      "res://assets/audio/sfx/interface/select_003.wav",
+      "res://assets/audio/sfx/interface/select_004.wav",
+      "res://assets/audio/sfx/interface/select_005.wav",
+      "res://assets/audio/sfx/interface/select_006.wav",
+      "res://assets/audio/sfx/interface/select_007.wav",
+      "res://assets/audio/sfx/interface/select_008.wav"
+    ],
+    "cancel": [
+      "res://assets/audio/sfx/interface/back_001.wav",
+      "res://assets/audio/sfx/interface/back_002.wav",
+      "res://assets/audio/sfx/interface/back_003.wav",
+      "res://assets/audio/sfx/interface/back_004.wav"
+    ],
+    "open": [
+      "res://assets/audio/sfx/interface/open_001.wav",
+      "res://assets/audio/sfx/interface/open_002.wav",
+      "res://assets/audio/sfx/interface/open_003.wav",
+      "res://assets/audio/sfx/interface/open_004.wav"
+    ],
+    "close": [
+      "res://assets/audio/sfx/interface/close_001.wav",
+      "res://assets/audio/sfx/interface/close_002.wav",
+      "res://assets/audio/sfx/interface/close_003.wav",
+      "res://assets/audio/sfx/interface/close_004.wav"
+    ],
+    "confirm": [
+      "res://assets/audio/sfx/interface/confirmation_001.wav",
+      "res://assets/audio/sfx/interface/confirmation_002.wav",
+      "res://assets/audio/sfx/interface/confirmation_003.wav",
+      "res://assets/audio/sfx/interface/confirmation_004.wav"
+    ],
+    "error": [
+      "res://assets/audio/sfx/interface/error_001.wav",
+      "res://assets/audio/sfx/interface/error_002.wav",
+      "res://assets/audio/sfx/interface/error_003.wav",
+      "res://assets/audio/sfx/interface/error_004.wav",
+      "res://assets/audio/sfx/interface/error_005.wav",
+      "res://assets/audio/sfx/interface/error_006.wav",
+      "res://assets/audio/sfx/interface/error_007.wav",
+      "res://assets/audio/sfx/interface/error_008.wav"
+    ],
+    "toggle": [
+      "res://assets/audio/sfx/interface/switch_001.wav",
+      "res://assets/audio/sfx/interface/switch_002.wav",
+      "res://assets/audio/sfx/interface/switch_003.wav",
+      "res://assets/audio/sfx/interface/switch_004.wav",
+      "res://assets/audio/sfx/interface/switch_005.wav",
+      "res://assets/audio/sfx/interface/switch_006.wav",
+      "res://assets/audio/sfx/interface/switch_007.wav",
+      "res://assets/audio/sfx/interface/toggle_001.wav",
+      "res://assets/audio/sfx/interface/toggle_002.wav",
+      "res://assets/audio/sfx/interface/toggle_003.wav",
+      "res://assets/audio/sfx/interface/toggle_004.wav"
+    ],
+    "scroll": [
+      "res://assets/audio/sfx/interface/scroll_001.wav",
+      "res://assets/audio/sfx/interface/scroll_002.wav",
+      "res://assets/audio/sfx/interface/scroll_003.wav",
+      "res://assets/audio/sfx/interface/scroll_004.wav",
+      "res://assets/audio/sfx/interface/scroll_005.wav"
+    ],
+    "question": [
+      "res://assets/audio/sfx/interface/question_001.wav",
+      "res://assets/audio/sfx/interface/question_002.wav",
+      "res://assets/audio/sfx/interface/question_003.wav",
+      "res://assets/audio/sfx/interface/question_004.wav"
+    ],
+    "drop": [
+      "res://assets/audio/sfx/interface/drop_001.wav",
+      "res://assets/audio/sfx/interface/drop_002.wav",
+      "res://assets/audio/sfx/interface/drop_003.wav",
+      "res://assets/audio/sfx/interface/drop_004.wav"
+    ],
+    "paper": [
+      "res://assets/audio/sfx/rubberduck1/paper_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/paper_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/paper_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/paper_04.ogg"
+    ],
+    "bell": [
+      "res://assets/audio/sfx/rubberduck1/bell_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/bell_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/bell_03.ogg"
+    ],
+    "gong": [
+      "res://assets/audio/sfx/rubberduck1/gong_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/gong_02.ogg"
+    ],
+    "tools": [
+      "res://assets/audio/sfx/rubberduck1/tools_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/tools_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/tools_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/tools_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/tools_05.ogg"
+    ],
+    "metal": [
+      "res://assets/audio/sfx/rubberduck1/metal_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_05.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_06.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_07.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_08.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_09.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_10.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_11.ogg",
+      "res://assets/audio/sfx/rubberduck1/metal_12.ogg"
+    ],
+    "wood": [
+      "res://assets/audio/sfx/rubberduck1/wooded_box_open.ogg",
+      "res://assets/audio/sfx/rubberduck1/wooden_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/wooden_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/wooden_03.ogg"
+    ],
+    "glass": [
+      "res://assets/audio/sfx/rubberduck1/glass_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/glass_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/glass_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/glass_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/glass_05.ogg"
+    ],
+    "dishes": [
+      "res://assets/audio/sfx/rubberduck1/dishes_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/dishes_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/dishes_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/dishes_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/pot_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/pot_02.ogg"
+    ],
+    "door": [
+      "res://assets/audio/sfx/rubberduck1/door_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_close_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_close_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_close_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_close_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/door_open.ogg"
+    ],
+    "slam": [
+      "res://assets/audio/sfx/rubberduck1/slam_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_04.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_05.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_06.ogg",
+      "res://assets/audio/sfx/rubberduck1/slam_07.ogg"
+    ],
+    "key": [
+      "res://assets/audio/sfx/rubberduck1/key_open_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/key_open_02.ogg"
+    ],
+    "hit": [
+      "res://assets/audio/sfx/rubberduck1/hit_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/hit_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/hit_03.ogg",
+      "res://assets/audio/sfx/rubberduck1/hit_04.ogg"
+    ],
+    "splash": [
+      "res://assets/audio/sfx/rubberduck1/plop_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/plop_02.ogg",
+      "res://assets/audio/sfx/rubberduck1/splash_01.ogg",
+      "res://assets/audio/sfx/rubberduck1/splash_02.ogg"
+    ],
+    "stones": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_stones_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_stones_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_stones_03.ogg"
+    ],
+    "wood_hit": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_hit_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_hit_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_hit_03.ogg"
+    ],
+    "metal_hit": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_metal_hit_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_metal_hit_02.ogg"
+    ],
+    "air": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_air_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_air_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_air_03.ogg"
+    ],
+    "steps": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wet_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wet_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wet_03.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_03.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_04.ogg"
+    ],
+    "glass2": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_03.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_04.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_05.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_glass_06.ogg"
+    ],
+    "wood2": [
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_03.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_footstep_wood_04.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_01.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_02.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_03.ogg",
+      "res://assets/audio/sfx/rubberduck2/sfx100v2_wood_04.ogg"
+    ],
+    "fire": [
+      "res://assets/audio/sfx/pagdev/fire_short.wav"
+    ]
+  },
+  "cues": {
+    "ui.click": {
+      "pool": "click",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.select": {
+      "pool": "select",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.cancel": {
+      "pool": "cancel",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.open": {
+      "pool": "open",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.close": {
+      "pool": "close",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.tab": {
+      "pool": "scroll",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.toggle": {
+      "pool": "toggle",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.error": {
+      "pool": "error",
+      "db": -17,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.connected": {
+      "pool": "confirm",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "ui.disconnected": {
+      "pool": "error",
+      "db": -21,
+      "bus": "UI",
+      "cooldown": 0.08
+    },
+    "command.build": {
+      "pool": "tools",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.demolish": {
+      "pool": "stones",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.toggle_building": {
+      "pool": "toggle",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.dig": {
+      "pool": "stones",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.build_under": {
+      "pool": "metal",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.toggle_under": {
+      "pool": "key",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.burn_under": {
+      "pool": "fire",
+      "db": -10,
+      "bus": "SFX",
+      "cooldown": 0.5
+    },
+    "command.set_launder": {
+      "pool": "paper",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.bribe": {
+      "pool": "paper",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.buy_truck": {
+      "pool": "key",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.found_town": {
+      "pool": "bell",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.build_road": {
+      "pool": "stones",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.demolish_road": {
+      "pool": "hit",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.upgrade_house": {
+      "pool": "confirm",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.upgrade_hall": {
+      "pool": "bell",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.move_building": {
+      "pool": "wood",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.realize_blueprints": {
+      "pool": "tools",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.set_trade": {
+      "pool": "paper",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.set_route": {
+      "pool": "paper",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.plant_crate": {
+      "pool": "wood_hit",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "build.blueprint": {
+      "pool": "paper",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "build.wood": {
+      "pool": "wood_hit",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "build.metal": {
+      "pool": "metal_hit",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "build.glass": {
+      "pool": "glass2",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "build.farm": {
+      "pool": "tools",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "event.case_rumors": {
+      "pool": "question",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.case_check": {
+      "pool": "bell",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.case_search": {
+      "pool": "gong",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.raid": {
+      "pool": "slam",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.raid_news": {
+      "pool": "paper",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.case_dropped": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.case_check_clean": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.case_search_clean": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.bribed": {
+      "pool": "paper",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.cargo_lost": {
+      "pool": "error",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.riot": {
+      "pool": "gong",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.crate": {
+      "pool": "wood_hit",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.crate_planted": {
+      "pool": "wood",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.district_won": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.district_lost": {
+      "pool": "error",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.tier_up": {
+      "pool": "bell",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.tier_down": {
+      "pool": "question",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.town_founded": {
+      "pool": "bell",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.hall_upgraded": {
+      "pool": "bell",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.goal": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "event.unlocked": {
+      "pool": "confirm",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.7
+    },
+    "layer.down": {
+      "pool": "door",
+      "db": -17,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "layer.up": {
+      "pool": "door",
+      "db": -17,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.industrial": {
+      "pool": "metal",
+      "db": -22,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.farm": {
+      "pool": "steps",
+      "db": -24,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.shop": {
+      "pool": "dishes",
+      "db": -23,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.house": {
+      "pool": "wood2",
+      "db": -22,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.office": {
+      "pool": "paper",
+      "db": -23,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "selection.under": {
+      "pool": "glass",
+      "db": -23,
+      "bus": "SFX",
+      "cooldown": 0.16
+    }
+  },
+  "loops": {
+    "underground": "res://assets/audio/sfx/rubberduck2/sfx100v2_loop_ambient_02.ogg",
+    "surface": "res://assets/audio/sfx/rubberduck2/sfx100v2_air_01.ogg",
+    "machine": "res://assets/audio/sfx/rubberduck2/sfx100v2_loop_machine_01.ogg",
+    "metal": "res://assets/audio/sfx/rubberduck2/sfx100v2_loop_machine_03.ogg",
+    "wood": "res://assets/audio/sfx/rubberduck2/sfx100v2_loop_construction_site.ogg",
+    "water": "res://assets/audio/sfx/rubberduck2/sfx100v2_loop_water_01.ogg",
+    "workshop": "res://assets/audio/sfx/rubberduck1/machine_02.ogg"
+  },
+  "music": {
+    "menu": [
+      "res://assets/audio/music/Lobby Time.mp3"
+    ],
+    "day": [
+      "res://assets/audio/music/Fig Leaf Rag.mp3",
+      "res://assets/audio/music/Jazz Brunch.mp3"
+    ],
+    "night": [
+      "res://assets/audio/music/Dances and Dames.mp3",
+      "res://assets/audio/music/Deadly Roulette.mp3"
+    ],
+    "underground": [
+      "res://assets/audio/music/Deadly Roulette.mp3",
+      "res://assets/audio/music/Dances and Dames.mp3"
+    ]
+  }
+}

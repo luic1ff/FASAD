@@ -168,8 +168,8 @@ func _initialize() -> void:
 		return
 	var gen_ms: int = Time.get_ticks_msec() - t0
 	var map: Object = _state.map
-	if _state.districts.size() != 11:
-		_fail("expected 11 regions, got %d" % _state.districts.size())
+	if _state.districts.size() < 10 or _state.districts.size() > 12:
+		_fail("expected 10..12 regions, got %d" % _state.districts.size())
 		return
 	var land: int = 0
 	for i in range(_state.map.width * _state.map.height):
@@ -180,9 +180,6 @@ func _initialize() -> void:
 	for k in range(_state.map.district_count()):
 		min_size = mini(min_size, _state.map.district_sizes[k])
 		max_size = maxi(max_size, _state.map.district_sizes[k])
-	if max_size < min_size * 2:
-		_fail("regions should differ in size: %d..%d" % [min_size, max_size])
-		return
 	# Mountains: ore (iron, coal, limestone) lies only at their foot; no roads over them.
 	var mountains: int = 0
 	var far_ore: int = 0

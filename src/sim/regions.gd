@@ -400,82 +400,6 @@ static func move_building(state: WorldStateScript, b: WorldStateScript.BuildingS
 	refresh_access(state)
 
 
-# ---------------------------------------------------------------- statistics (Anno-style, owner only)
-
-# Per region of `pid`: goods {good: [made/min, used by workshops/min, used by residents/min, in stock]}
-# at the current staffing (what the economy does now, not what it did), residents per tier
-# [houses, residents, happiness, {need: avg}], and buildings {type: [count, working]}.
-static func economy(state: WorldStateScript, pid: int) -> Dictionary:
-	var data: GameDataScript = state.data
-	var out: Dictionary = {}
-	for b_var in state.buildings.values():
-		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != pid or b.blueprint:
-			continue
-		var r: Dictionary = _econ_region(out, b.district, data)
-		var def: Dictionary = data.building_def(b.type_id)
-		var counts: Dictionary = r["buildings"]
-		var row: Array = counts.get(b.type_id, [0, 0])
-		row[0] = int(row[0]) + 1
-		if b.status == "ok":
-			row[1] = int(row[1]) + 1
-		counts[b.type_id] = row
-		var goods: Dictionary = r["goods"]
-		if def.has("recipe") and not b.paused and not state.is_sealed(b):
-			var recipe: Dictionary = def["recipe"]
-			var need: int = data.workers_of(b.type_id)
-			var crew: float = 1.0 if need <= 0 else float(b.staff) / float(need)
-			var per_min: float = 60.0 / float(recipe["cycle_sec"]) * crew
-			for g in (recipe.get("outputs", {}) as Dictionary).keys():
-				_econ_add(goods, str(g), 0, float(recipe["outputs"][g]) * per_min)
-			for g2 in (recipe.get("inputs", {}) as Dictionary).keys():
-				_econ_add(goods, str(g2), 1, float(recipe["inputs"][g2]) * per_min)
-		if bool(def.get("storage_all", false)) and not b.under:
-			for g3 in b.stock.keys():
-				_econ_add(goods, str(g3), 3, float(b.stock_of(str(g3))))
-		if is_house(state, b):
-			var tiers: Array = r["tiers"]
-			var t: Array = tiers[b.tier]
-			t[0] = int(t[0]) + 1
-			t[1] = float(t[1]) + b.residents
-			t[2] = float(t[2]) + b.happiness
-			var avg: Dictionary = t[3]
-			for n in b.needs.keys():
-				if tier_needs(data, b.tier).has(str(n)):
-					avg[n] = float(avg.get(n, 0.0)) + float(b.needs[n])
-			if b.covered:
-				var rates: Dictionary = data.region_tier(b.tier).get("goods", {})
-				for g4 in rates.keys():
-					_econ_add(goods, str(g4), 2, b.residents * float(rates[g4]))
-	for reg in out.keys():
-		for t2 in (out[reg] as Dictionary)["tiers"]:
-			var tt: Array = t2
-			if int(tt[0]) > 0:
-				tt[2] = snappedf(float(tt[2]) / float(tt[0]), 0.01)
-				for n2 in (tt[3] as Dictionary).keys():
-					tt[3][n2] = snappedf(float(tt[3][n2]) / float(tt[0]), 0.01)
-		for g5 in ((out[reg] as Dictionary)["goods"] as Dictionary).keys():
-			var v: Array = out[reg]["goods"][g5]
-			for i in range(3):
-				v[i] = snappedf(float(v[i]), 0.1)
-	return out
-
-
-static func _econ_region(out: Dictionary, region: int, data: GameDataScript) -> Dictionary:
-	if not out.has(region):
-		var tiers: Array = []
-		for _t in range(data.region_tier_count()):
-			tiers.append([0, 0.0, 0.0, {}])
-		out[region] = {"goods": {}, "tiers": tiers, "buildings": {}}
-	return out[region]
-
-
-static func _econ_add(goods: Dictionary, good: String, slot: int, amount: float) -> void:
-	var v: Array = goods.get(good, [0.0, 0.0, 0.0, 0.0])
-	v[slot] = float(v[slot]) + amount
-	goods[good] = v
-
-
 # ---------------------------------------------------------------- once a second
 
 static func update(state: WorldStateScript) -> void:
@@ -637,9 +561,11 @@ static func _houses(state: WorldStateScript) -> void:
 			rioting[h2.owner] += 1
 		h2.status = "riot" if h2.riot else ("no_market" if not h2.covered else "ok")
 		h2.status_good = ""
+		h2.tax_per_min = 0.0
 		if not h2.riot:
 			var lux: float = 1.0 + data.reg_f("luxury_tax_bonus") * RegionsTrade.luxury_share(data, h2) if data.regions.has("luxury_tax_bonus") else 1.0
-			taxes[h2.owner] += h2.residents * float(tier.get("tax", 1.0)) * (tax_floor + (1.0 - tax_floor) * h2.happiness) * lux / 60.0
+			h2.tax_per_min = h2.residents * float(tier.get("tax", 1.0)) * (tax_floor + (1.0 - tax_floor) * h2.happiness) * lux
+			taxes[h2.owner] += h2.tax_per_min / 60.0
 	for p in state.players:
 		if not p.active:
 			continue

@@ -1,0 +1,30 @@
+[b]Музыка — Kevin MacLeod[/b]
+[url=https://incompetech.com]incompetech.com[/url]
+
+Fig Leaf Rag — USUAN1100701
+Dances and Dames — USUAN1100595
+Lobby Time — USUAN1600054
+Licensed under [url=https://creativecommons.org/licenses/by/4.0/]Creative Commons Attribution 4.0[/url].
+
+Deadly Roulette — USUAN1600033
+Jazz Brunch — USUAN1700074
+Licensed under [url=https://creativecommons.org/licenses/by/3.0/]Creative Commons Attribution 3.0[/url].
+
+Original recordings; volume adjustment and crossfades during playback.
+Find each track by its title / ISRC at [url=https://incompetech.com/music/royalty-free/full_list.html]Incompetech's music catalog[/url].
+
+[b]Звуковые эффекты[/b]
+Interface Sounds — Kenney, CC0 1.0.
+[url=https://kenney.nl/assets/interface-sounds]Original pack[/url]
+[url=https://github.com/Calinou/kenney-interface-sounds]WAV conversion / distribution by Calinou[/url]
+
+100 CC0 SFX and 100 CC0 SFX #2 — rubberduck, CC0 1.0.
+[url=https://opengameart.org/content/100-cc0-sfx]First pack[/url]
+[url=https://opengameart.org/content/100-cc0-sfx-2]Second pack[/url]
+[url=https://creativecommons.org/publicdomain/zero/1.0/]CC0 1.0[/url]
+
+Selected original effects, adjusted volume; selected ambient recordings loop during playback.
+
+Fireplace Sound loop — PagDev, CC0 1.0.
+[url=https://opengameart.org/content/fireplace-sound-loop]Original recording[/url]
+Edited to a three-second excerpt with fades; PCM32 converted to PCM16.

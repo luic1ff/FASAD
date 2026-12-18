@@ -35,10 +35,8 @@ func _initialize() -> void:
 		quit(1)
 		return
 	var pid: int = int(net.get("local_player_id"))
-	var data: Object = load("res://src/sim/game_data.gd").new()
-	data.call("load_all", "regions")
 	var map: Object = load("res://src/sim/city_map.gd").new()
-	map.call("setup_regions", data.get("city"), (data.get("regions")["deposits"] as Dictionary).keys())
+	map.call("from_blob", net.get("world_blob")) # the server's map of this match
 	var home: Vector2i = (map.get("start_tiles") as Array)[pid % 4]
 	net.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
 	print("BOT: player ", pid, " founding at ", home)

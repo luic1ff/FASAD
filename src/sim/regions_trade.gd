@@ -174,7 +174,7 @@ static func _stores(state: WorldStateScript) -> void:
 			b.store_acc -= 1.0
 			var price: int = maxi(1, roundi(float(prices.get(pick, 5)) * float(cfg.get("price_factor", 0.8))))
 			state.players[b.owner].money += price
-			state.add_stat(b.owner, "sales", float(price))
+			state.add_sale(b, "store", pick, price)
 			b.revenue_sec += float(price)
 			b.sold_total += 1
 			b.last_sale_tick = state.tick_number
@@ -228,7 +228,7 @@ static func _traders(state: WorldStateScript) -> void:
 					if dest == null or p.money < cost:
 						break
 					p.money -= cost
-					state.add_stat(b.owner, "imports", float(cost))
+					state.add_sale(b, "buy", want, cost)
 					dest.stock[want] = dest.stock_of(want) + 1
 					state.market[want] = minf(top, float(state.market[want]) + drop)
 		for g in b.stock.keys():
@@ -240,7 +240,7 @@ static func _traders(state: WorldStateScript) -> void:
 				var price: int = price_of(state, good)
 				b.stock[good] = b.stock_of(good) - 1
 				state.players[b.owner].money += price
-				state.add_stat(b.owner, "trade", float(price))
+				state.add_sale(b, "trade", good, price)
 				b.sold_total += 1
 				b.last_sale_tick = state.tick_number
 				state.market[good] = maxf(floor_f, float(state.market[good]) - drop)

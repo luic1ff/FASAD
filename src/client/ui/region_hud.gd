@@ -8,6 +8,7 @@ const GameDataScript = preload("res://src/sim/game_data.gd")
 const Regions = preload("res://src/sim/regions.gd")
 const GlyphScript = preload("res://src/client/ui/glyph.gd")
 const IconFactoryScript = preload("res://src/client/ui/icon_factory.gd")
+const StatsWindowScript = preload("res://src/client/ui/stats_window.gd")
 
 const TEXT: Color = Color("#fff3df")
 const MUTED: Color = Color("#b8cac5")
@@ -85,8 +86,13 @@ class WorldMap:
 		if names and font != null:
 			var centers: Array = map.get("district_centers")
 			var labels: Array = map.get("district_names")
+			if str(view.get("mode")) == "found": # the recommended town site of every region
+				for site in map.get("town_sites"):
+					var sp: Vector2 = _to_screen(r, Vector2(site))
+					draw_circle(sp, 6.0, Color(0, 0, 0, 0.55))
+					draw_circle(sp, 4.0, Color("#f3cf87"))
 			for i in range(labels.size()):
-				var p: Vector2 = _to_screen(r, Vector2(centers[i]))
+				var p: Vector2 = _to_screen(r, Vector2(centers[i])) - Vector2(0, 14)
 				var text: String = str(labels[i]).to_upper()
 				var w: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 				var col2: Color = Color("#f3cf87") if i == hover_region else Color(1, 0.95, 0.85, 0.85)
@@ -174,13 +180,7 @@ var _map_title: Label
 var _cards_unlocked: int = -1
 var _locked_note: Label
 var _asked_start: bool = false
-var _stats: PanelContainer
-var _stats_region: OptionButton
-var _stats_tab: String = "goods"
-var _stats_tabs: HBoxContainer
-var _stats_body: VBoxContainer
-var _stats_timer: float = 0.0
-var _stats_regions: Array[int] = [] # option index -> region (-1 = all)
+var _stats: StatsWindowScript
 # «Регионы» MVP: dirty money, heat and police cases, the match goal (left panel).
 var _left: PanelContainer
 var _dirty: Label
@@ -219,7 +219,9 @@ func setup(view: Node, hud: Node) -> void:
 	_build_info()
 	_build_found()
 	_build_maps()
-	_build_stats()
+	_stats = StatsWindowScript.new()
+	_root.add_child(_stats)
+	_stats.setup(self, _view, _net, _data)
 	_toast = _label("", 19, GOLD) # kept for the found banner hint; messages go to the notes column
 	_toast.visible = false
 	_root.add_child(_toast)
@@ -233,6 +235,9 @@ func setup(view: Node, hud: Node) -> void:
 	view.connect("snapshot_applied", _refresh)
 	view.connect("selection_changed", _on_selection)
 	view.connect("mode_changed", _on_mode)
+	view.connect("world_built", func() -> void: # a new match on a new map: choose the start again
+		_asked_start = false
+		_region_key = "")
 	view.connect("layer_changed", _on_layer)
 	if _net != null:
 		_net.connect("command_rejected", func(reason: String) -> void:
@@ -366,8 +371,7 @@ func _build_top() -> void:
 	_total_people = _label("0", 16, MUTED)
 	prow.add_child(_total_people)
 	_clickable(mrow, func() -> void:
-		_stats_tab = "money"
-		open_stats(-1))
+		open_stats(-1, "finance"))
 	mrow.tooltip_text = "Казна и доход за минуту (налоги, магазины и торговец минус содержание). Клик — финансы."
 	var drow: HBoxContainer = HBoxContainer.new()
 	drow.add_theme_constant_override("separation", 8)
@@ -415,7 +419,6 @@ func _build_top() -> void:
 	_tiers_row.add_theme_constant_override("separation", 12)
 	row.add_child(_tiers_row)
 	_clickable(mid, func() -> void:
-		_stats_tab = "goods"
 		open_stats(_focus_region()))
 
 	var right: PanelContainer = _panel()
@@ -446,7 +449,6 @@ func _build_top() -> void:
 		_speed_box.add_child(b)
 		_speed_btns[sp] = b
 	rrow.add_child(_button("Отчёт", func() -> void:
-		_stats_tab = "goods"
 		open_stats(_focus_region()), 14))
 	rrow.add_child(_button("Карта", func() -> void: toggle_map(not _map_panel.visible), 14))
 	rrow.add_child(_button("Меню", func() -> void: _hud.call("_show_menu", true), 14))
@@ -1235,6 +1237,8 @@ func _build_maps() -> void:
 
 
 func toggle_map(on: bool) -> void:
+	if _map_panel.visible != on:
+		get_tree().call_group("game_audio", "play_cue", "ui.open" if on else "ui.close")
 	_map_panel.visible = on
 	if on:
 		_big_map.queue_redraw()
@@ -1242,10 +1246,15 @@ func toggle_map(on: bool) -> void:
 
 
 func _on_map_pick(tile: Vector2i) -> void:
+	var founding: bool = str(_view.get("mode")) == "found"
+	var map: Object = _view.get("map")
+	var region: int = int(map.call("district_at", tile))
+	if founding and region >= 0: # fly to open ground with clay and ore around it
+		tile = (map.get("town_sites") as Array)[region]
 	_view.call("focus_tile", tile)
 	toggle_map(false)
-	if str(_view.get("mode")) == "found":
-		show_toast("Кликните по суше в этом регионе, чтобы поставить ратушу.")
+	if founding:
+		show_toast("Здесь удобное место для ратуши: рядом глина и руда. Можно выбрать и любое другое.")
 
 
 # Every region: its minerals, its rare crops and whose towns stand there; the hovered one first.
@@ -1254,11 +1263,10 @@ func _refresh_map_side() -> void:
 	if map == null:
 		return
 	var founding: bool = str(_view.get("mode")) == "found"
-	_map_title.text = "Выберите регион для старта" if founding else "Карта регионов"
+	_map_title.text = "Выберите регион для старта" if founding else "Карта регионов  №%d" % int(map.get("world_seed"))
 	var names: Array = map.get("district_names")
 	var deps: Array = map.get("region_deposits")
 	var res: Array = map.get("region_resources")
-	var sizes: PackedInt32Array = map.get("district_sizes")
 	var towns: Dictionary = {}
 	for h_var in _view.get("halls"):
 		var h: Dictionary = h_var
@@ -1266,7 +1274,7 @@ func _refresh_map_side() -> void:
 		towns[reg] = str(towns.get(reg, "")) + ("" if str(towns.get(reg, "")) == "" else ", ") + ("вы" if int(h["owner"]) == int(_view.get("local_player_id")) else "игрок %d" % (int(h["owner"]) + 1))
 	var lines: PackedStringArray = []
 	if founding:
-		lines.append("Кликните по региону — камера перелетит туда, и вы поставите ратушу. Глина, лес, пшеница и овцы есть везде; остальное — только в некоторых регионах.\n")
+		lines.append("Кликните по региону — камера перелетит туда, и вы поставите ратушу. Карта каждый раз новая (эта — №%d), а регионы равны: одинаково земли и залежей. Глина, лес и зерно есть везде; чего в регионе нет, то есть у соседа.\n" % int(map.get("world_seed")))
 	var order: Array[int] = []
 	if _big_map.hover_region >= 0:
 		order.append(_big_map.hover_region)
@@ -1281,7 +1289,7 @@ func _refresh_map_side() -> void:
 		var rn: PackedStringArray = []
 		for r in res[i2]:
 			rn.append(str(((_data.regions.get("resources", {}) as Dictionary).get(r, {}) as Dictionary).get("name", r)).to_lower())
-		var line: String = "%s%s — %d тыс. клеток" % ["▶ " if i2 == _big_map.hover_region else "", str(names[i2]), roundi(float(sizes[i2]) / 1000.0)]
+		var line: String = ("▶ " if i2 == _big_map.hover_region else "") + str(names[i2])
 		var extra: PackedStringArray = []
 		if not dn.is_empty():
 			extra.append(", ".join(dn))
@@ -1295,253 +1303,12 @@ func _refresh_map_side() -> void:
 	_map_side.text = "\n".join(lines)
 
 
-# ---------------------------------------------------------------- statistics (like Anno 1800)
+# ---------------------------------------------------------------- statistics (stats_window.gd)
 
-const GOOD_GROUPS: Array = [
-	["Стройматериалы", ["wood", "brick", "steel", "concrete", "glass"]],
-	["Для жителей", ["bread", "clothes", "canned", "coal", "soda", "cigars"]],
-]
-
-
-func _build_stats() -> void:
-	_stats = _panel()
-	_stats.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_stats.offset_left = 90
-	_stats.offset_right = -90
-	_stats.offset_top = 70
-	_stats.offset_bottom = -30
-	_stats.visible = false
-	_root.add_child(_stats)
-	var col: VBoxContainer = VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
-	_stats.add_child(col)
-	var head: HBoxContainer = HBoxContainer.new()
-	head.add_theme_constant_override("separation", 12)
-	col.add_child(head)
-	head.add_child(_title("Статистика", 26))
-	_stats_region = OptionButton.new()
-	_stats_region.custom_minimum_size = Vector2(240, 34)
-	_stats_region.focus_mode = Control.FOCUS_NONE
-	_stats_region.item_selected.connect(func(_i: int) -> void: _refresh_stats())
-	head.add_child(_stats_region)
-	_stats_tabs = HBoxContainer.new()
-	_stats_tabs.add_theme_constant_override("separation", 6)
-	head.add_child(_stats_tabs)
-	for t in [["goods", "Товары"], ["people", "Жители"], ["money", "Финансы"]]:
-		var b: Button = _button(str(t[1]), func() -> void:
-			_stats_tab = str(t[0])
-			_refresh_stats())
-		b.toggle_mode = true
-		b.set_meta("tab", str(t[0]))
-		_stats_tabs.add_child(b)
-	var gap: Control = Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(gap)
-	head.add_child(_button("Закрыть  Esc", func() -> void: _stats.visible = false))
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	col.add_child(scroll)
-	_stats_body = VBoxContainer.new()
-	_stats_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_stats_body.add_theme_constant_override("separation", 6)
-	scroll.add_child(_stats_body)
-
-
-func open_stats(region: int = -1) -> void:
-	_stats.visible = true
+# region: whose town hall to show first (-1 = all towns); tab "" = the one open last.
+func open_stats(region: int = -1, tab: String = "") -> void:
 	toggle_map(false)
-	var econ: Dictionary = (_view.call("my_player") as Dictionary).get("economy", {})
-	var names: Array = (_view.get("map") as Object).get("district_names")
-	_stats_region.clear()
-	_stats_regions.clear()
-	_stats_region.add_item("Все регионы")
-	_stats_regions.append(-1)
-	var keys: Array = econ.keys()
-	keys.sort()
-	for k in keys:
-		_stats_region.add_item(str(names[int(k)]))
-		_stats_regions.append(int(k))
-	var idx: int = _stats_regions.find(region)
-	_stats_region.select(maxi(0, idx))
-	_refresh_stats()
-
-
-# Regions picked in the selector merged into one: goods summed, tiers summed and averaged.
-func _stats_data() -> Dictionary:
-	var econ: Dictionary = (_view.call("my_player") as Dictionary).get("economy", {})
-	var want: int = _stats_regions[_stats_region.selected] if _stats_region.selected >= 0 and _stats_region.selected < _stats_regions.size() else -1
-	var goods: Dictionary = {}
-	var buildings: Dictionary = {}
-	var tiers: Array = []
-	for _t in range(_data.region_tier_count()):
-		tiers.append([0, 0.0, 0.0, {}])
-	for k in econ.keys():
-		if want >= 0 and int(k) != want:
-			continue
-		var r: Dictionary = econ[k]
-		for g in (r.get("goods", {}) as Dictionary).keys():
-			var v: Array = goods.get(g, [0.0, 0.0, 0.0, 0.0])
-			for i in range(4):
-				v[i] = float(v[i]) + float(r["goods"][g][i])
-			goods[g] = v
-		for type_id in (r.get("buildings", {}) as Dictionary).keys():
-			var c: Array = buildings.get(type_id, [0, 0])
-			buildings[type_id] = [int(c[0]) + int(r["buildings"][type_id][0]), int(c[1]) + int(r["buildings"][type_id][1])]
-		var rt: Array = r.get("tiers", [])
-		for i2 in range(mini(rt.size(), tiers.size())):
-			var src: Array = rt[i2]
-			var dst: Array = tiers[i2]
-			var n_old: int = int(dst[0])
-			var n_new: int = int(src[0])
-			if n_new == 0:
-				continue
-			dst[0] = n_old + n_new
-			dst[1] = float(dst[1]) + float(src[1])
-			dst[2] = (float(dst[2]) * n_old + float(src[2]) * n_new) / float(n_old + n_new)
-			for need in (src[3] as Dictionary).keys():
-				dst[3][need] = (float((dst[3] as Dictionary).get(need, 0.0)) * n_old + float(src[3][need]) * n_new) / float(n_old + n_new)
-	return {"goods": goods, "buildings": buildings, "tiers": tiers}
-
-
-func _cell(text: String, color: Color = TEXT, width: float = 0.0, align: int = HORIZONTAL_ALIGNMENT_RIGHT) -> Label:
-	var l: Label = _label(text, 16, color)
-	l.horizontal_alignment = align
-	if width > 0.0:
-		l.custom_minimum_size.x = width
-	return l
-
-
-func _refresh_stats() -> void:
-	for b in _stats_tabs.get_children():
-		(b as Button).set_pressed_no_signal(str(b.get_meta("tab")) == _stats_tab)
-	for c in _stats_body.get_children():
-		_stats_body.remove_child(c)
-		c.queue_free()
-	var d: Dictionary = _stats_data()
-	match _stats_tab:
-		"goods":
-			_stats_goods(d["goods"])
-		"people":
-			_stats_people(d["tiers"])
-		_:
-			_stats_money(d["buildings"])
-
-
-func _stats_goods(goods: Dictionary) -> void:
-	var note: Label = _label("Сколько производится и потребляется в минуту при нынешних рабочих руках. Красный баланс — дефицит: склад будет таять.", 15, MUTED)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_stats_body.add_child(note)
-	var listed: Dictionary = {}
-	var groups: Array = GOOD_GROUPS.duplicate(true)
-	var rest: Array = []
-	for g in goods.keys():
-		var known: bool = false
-		for grp in GOOD_GROUPS:
-			if (grp[1] as Array).has(str(g)):
-				known = true
-		if not known:
-			rest.append(str(g))
-	rest.sort()
-	groups.append(["Сырьё и полуфабрикаты", rest])
-	for grp in groups:
-		var rows: Array = []
-		for g2 in grp[1]:
-			if goods.has(g2):
-				rows.append(str(g2))
-		if rows.is_empty():
-			continue
-		_stats_body.add_child(_title(str(grp[0]), 19))
-		var grid: GridContainer = GridContainer.new()
-		grid.columns = 7
-		grid.add_theme_constant_override("h_separation", 18)
-		grid.add_theme_constant_override("v_separation", 4)
-		_stats_body.add_child(grid)
-		for h in ["Товар", "На складе", "Производство", "Мастерские", "Жители", "Баланс", ""]:
-			grid.add_child(_cell(h, GOLD, 0.0, HORIZONTAL_ALIGNMENT_LEFT if h == "Товар" else HORIZONTAL_ALIGNMENT_RIGHT))
-		for g3 in rows:
-			var v: Array = goods[g3]
-			var made: float = float(v[0])
-			var used: float = float(v[1]) + float(v[2])
-			var bal: float = made - used
-			var name_row: HBoxContainer = HBoxContainer.new()
-			var sw: ColorRect = ColorRect.new()
-			sw.color = _view.call("good_color", g3)
-			sw.custom_minimum_size = Vector2(12, 12)
-			sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			name_row.add_child(sw)
-			name_row.add_child(_cell(str(_view.call("good_name", g3)), TEXT, 150.0, HORIZONTAL_ALIGNMENT_LEFT))
-			grid.add_child(name_row)
-			grid.add_child(_cell("%d" % roundi(float(v[3])), TEXT, 90.0))
-			grid.add_child(_cell("%.1f" % made, GOOD if made > 0.0 else MUTED, 110.0))
-			grid.add_child(_cell("%.1f" % float(v[1]), TEXT if float(v[1]) > 0.0 else MUTED, 100.0))
-			grid.add_child(_cell("%.1f" % float(v[2]), TEXT if float(v[2]) > 0.0 else MUTED, 80.0))
-			grid.add_child(_cell("%s%.1f" % ["+" if bal >= 0.0 else "−", absf(bal)], GOOD if bal > 0.05 else (BAD if bal < -0.05 else MUTED), 90.0))
-			grid.add_child(_bar(1.0 if used <= 0.0 else made / used))
-	if goods.is_empty():
-		_stats_body.add_child(_label("Пока здесь ничего не производится.", 16, MUTED))
-
-
-func _stats_people(tiers: Array) -> void:
-	var wf: Array = (_view.call("my_player") as Dictionary).get("workforce", [])
-	var any: bool = false
-	for i in range(tiers.size()):
-		var t: Array = tiers[i]
-		if int(t[0]) == 0:
-			continue
-		any = true
-		var td: Dictionary = _data.region_tier(i)
-		_stats_body.add_child(_title("%s — %d домов, %d жителей" % [str(td.get("name", "")), int(t[0]), roundi(float(t[1]))], 19))
-		var hands: String = ""
-		if i < wf.size():
-			hands = " · рабочие руки (все регионы): заняты %d из %d" % [int(wf[i][1]), int(wf[i][0])]
-		_stats_body.add_child(_label("Довольство %d%%%s" % [roundi(float(t[2]) * 100.0), hands], 16, MUTED))
-		for need in Regions.tier_needs(_data, i):
-			var row: HBoxContainer = HBoxContainer.new()
-			row.add_theme_constant_override("separation", 10)
-			var nl: Label = _label(Regions.need_name(_data, need), 16)
-			nl.custom_minimum_size.x = 180
-			row.add_child(nl)
-			var frac: float = float((t[3] as Dictionary).get(need, 0.0))
-			var bar: ProgressBar = _bar(frac)
-			bar.custom_minimum_size.x = 260
-			row.add_child(bar)
-			row.add_child(_label("%d%%" % roundi(frac * 100.0), 15, MUTED))
-			_stats_body.add_child(row)
-	if not any:
-		_stats_body.add_child(_label("Здесь пока никто не живёт.", 16, MUTED))
-
-
-func _stats_money(buildings: Dictionary) -> void:
-	var me: Dictionary = _view.call("my_player")
-	var taxes: int = int(me.get("taxes_min", 0))
-	var upkeep: int = int(me.get("upkeep_min", 0))
-	var build: int = int(me.get("construction_min", 0))
-	_stats_body.add_child(_title("За последнюю минуту (все регионы)", 19))
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 30)
-	_stats_body.add_child(grid)
-	for row in [["Налоги", "+$%d" % taxes, GOOD], ["Содержание зданий и грузовиков", "−$%d" % upkeep, BAD], ["Итого без стройки", "%s$%d" % ["+" if taxes - upkeep >= 0 else "−", absi(taxes - upkeep)], GOOD if taxes >= upkeep else BAD], ["Стройка и дороги", "−$%d" % build, MUTED]]:
-		grid.add_child(_cell(str(row[0]), TEXT, 280.0, HORIZONTAL_ALIGNMENT_LEFT))
-		grid.add_child(_cell(str(row[1]), row[2], 100.0))
-	_stats_body.add_child(_title("Здания", 19))
-	var g2: GridContainer = GridContainer.new()
-	g2.columns = 4
-	g2.add_theme_constant_override("h_separation", 24)
-	_stats_body.add_child(g2)
-	for h in ["Здание", "Всего", "Работают", "Содержание/мин"]:
-		g2.add_child(_cell(h, GOLD, 0.0, HORIZONTAL_ALIGNMENT_LEFT if h == "Здание" else HORIZONTAL_ALIGNMENT_RIGHT))
-	var types: Array = buildings.keys()
-	types.sort_custom(func(a: Variant, b: Variant) -> bool: return int(buildings[a][0]) > int(buildings[b][0]))
-	for type_id in types:
-		var def: Dictionary = _data.building_def(str(type_id))
-		var c: Array = buildings[type_id]
-		var is_work: bool = def.has("recipe") or def.has("service")
-		g2.add_child(_cell(str(def.get("name", type_id)), TEXT, 240.0, HORIZONTAL_ALIGNMENT_LEFT))
-		g2.add_child(_cell(str(int(c[0])), TEXT, 60.0))
-		g2.add_child(_cell(str(int(c[1])) if is_work else "—", GOOD if is_work and int(c[1]) == int(c[0]) else (MID if is_work else MUTED), 90.0))
-		g2.add_child(_cell("$%d" % roundi(float(def.get("upkeep_per_min", 0)) * int(c[0])), MUTED, 120.0))
+	_stats.open(region, tab)
 
 
 # A note in the column on the left (newest on top), fading after a few seconds.
@@ -1638,11 +1405,6 @@ func _refresh() -> void:
 	_minimap.queue_redraw()
 	if _map_panel.visible:
 		_big_map.queue_redraw()
-	if _stats.visible:
-		_stats_timer -= 0.1
-		if _stats_timer <= 0.0:
-			_stats_timer = 1.0
-			_refresh_stats()
 	if not _asked_start and str(_view.get("mode")) == "found":
 		_asked_start = true
 		toggle_map(true)
@@ -2322,7 +2084,7 @@ func close_overlays() -> bool:
 		_refresh_cards()
 		return true
 	if _stats.visible:
-		_stats.visible = false
+		_stats.close()
 		return true
 	if _map_panel.visible:
 		toggle_map(false)

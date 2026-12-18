@@ -41,7 +41,7 @@ func _initialize() -> void:
 		_fail("room is not in regions mode: %s" % first.get("mode", ""))
 		return
 	var pid: int = int(a.get("local_player_id"))
-	var home: Vector2i = await _land_tile()
+	var home: Vector2i = _land_tile(a)
 	a.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
 	var founded: Callable = func() -> bool:
 		for p in (snaps_a[-1] as Dictionary).get("players", []):
@@ -69,10 +69,40 @@ func _initialize() -> void:
 		if str(e["type"]) == "town_hall" and int(e["owner"]) == pid:
 			seen_hall = true
 	var leak: bool = ((snaps_b[-1] as Dictionary)["players"] as Array)[pid].has("money")
+	if a.get("world_blob") != b.get("world_blob") or (b.get("world_blob") as PackedByteArray).is_empty():
+		_fail("the two players have different maps")
+		return
 	if not seen_hall or leak:
 		_fail("second client: sees rival hall %s, sees rival money %s" % [seen_hall, leak])
 		return
+	# Statistics: the first player gets their town, the second gets an empty report, not the rival's.
+	var stats_a: Array = []
+	var stats_b: Array = []
+	a.connect("stats_received", func(r: Dictionary) -> void: stats_a.append(r))
+	b.connect("stats_received", func(r: Dictionary) -> void: stats_b.append(r))
+	a.call("request_stats", -1)
+	b.call("request_stats", -1)
+	if not await _wait(func() -> bool: return not stats_a.is_empty() and not stats_b.is_empty(), 10.0):
+		_fail("no statistics over the network")
+		return
+	if (stats_a[0]["halls"] as Array).size() != 1 or not (stats_b[0]["halls"] as Array).is_empty() or not (stats_b[0]["econ"] as Dictionary).is_empty():
+		_fail("wrong statistics: %s / %s" % [stats_a[0], stats_b[0]])
+		return
 	print("players %d and %d in room %s; snapshots %d / %d" % [pid, int(b.get("local_player_id")), code, snaps_a.size(), snaps_b.size()])
+	# Rematch: both vote, both are told that the next match is being made, both get the same new map.
+	var told: Array = []
+	a.connect("loading", func(t: String, _p: float) -> void: told.append("a " + t))
+	b.connect("loading", func(t: String, _p: float) -> void: told.append("b " + t))
+	var old_map: PackedByteArray = a.get("world_blob")
+	a.call("request_rematch")
+	b.call("request_rematch")
+	if not await _wait(func() -> bool: return a.get("world_blob") != old_map and a.get("world_blob") == b.get("world_blob") and not bool(a.get("is_loading")) and not bool(b.get("is_loading")), 30.0):
+		_fail("rematch: no common new map; %s" % [told])
+		return
+	if not told.any(func(t: String) -> bool: return t.begins_with("a ")) or not told.any(func(t: String) -> bool: return t.begins_with("b ")):
+		_fail("rematch: a player was not told about the loading: %s" % [told])
+		return
+	print("rematch: new common map, both players saw the loading")
 	print("SUCCESS: online room works.")
 	a.call("disconnect_peer", false)
 	b.call("disconnect_peer", false)
@@ -90,12 +120,10 @@ func _create_room() -> String:
 	return str((JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8()) as Dictionary).get("code", ""))
 
 
-# A dry tile near player 0's start (the client builds the same world from the same seed).
-func _land_tile() -> Vector2i:
-	var data: Object = load("res://src/sim/game_data.gd").new()
-	data.call("load_all", "regions")
+# A dry tile near player 0's start on the map the server sent.
+func _land_tile(net: Node) -> Vector2i:
 	var map: Object = load("res://src/sim/city_map.gd").new()
-	map.call("setup_regions", data.get("city"), (data.get("regions")["deposits"] as Dictionary).keys())
+	map.call("from_blob", net.get("world_blob"))
 	var s: Vector2i = (map.get("start_tiles") as Array)[0]
 	for r in range(40):
 		for dy in range(-r, r + 1):

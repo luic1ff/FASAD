@@ -208,7 +208,6 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	e["workforce"] = wf
 	e["taxes_min"] = roundi(state.stat_last_minute(p.player_id, "taxes"))
 	e["has_town"] = p.hq_id >= 0
-	e["economy"] = Regions.economy(state, p.player_id)
 	var routes: Array = []
 	for r in p.routes:
 		var src: WorldStateScript.BuildingState = state.buildings.get(int(r["src"]), null)

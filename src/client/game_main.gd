@@ -5,6 +5,7 @@ extends Node
 const AtmosphereScript = preload("res://src/client/atmosphere.gd")
 const RegionViewScript = preload("res://src/client/region_view.gd")
 const RegionHudScript = preload("res://src/client/ui/region_hud.gd")
+const LoadingScreenScript = preload("res://src/client/ui/loading_screen.gd")
 const Regions = preload("res://src/sim/regions.gd")
 # Demo city: each building goes to the free site nearest the player's HQ, like a player would place it.
 const DEMO_BUILDS: Array[String] = ["farm", "farm", "cannery", "grocery", "grocery"]
@@ -25,6 +26,12 @@ func _ready() -> void:
 	add_child(region_hud)
 	region_hud.call("setup", region_view, get_node("HUD"))
 	get_node("HUD").call("set_regions", region_view, region_hud)
+	get_node("Audio").call("setup_views", self)
+	var hud: Node = get_node("HUD")
+	var loading: CanvasLayer = LoadingScreenScript.new()
+	loading.name = "LoadingScreen"
+	add_child(loading)
+	loading.call("setup", get_node("/root/NetService"), region_view, get_node("CityView"), hud.call("_make_theme"), hud.get("_font_title"), hud.get("_menu_panel").get("_art"))
 	for arg in OS.get_cmdline_user_args(): # "--join=CODE": enter an online room straight away (testing)
 		if arg.begins_with("--join="):
 			await get_tree().create_timer(0.5).timeout
@@ -92,7 +99,7 @@ func _ready() -> void:
 # Screenshots of the regions mode: "-- --regions [--village] [--look=x,y,zoom] [--pick=x,y]".
 func _demo_regions(view: Node) -> void:
 	var net: Node = get_node("/root/NetService")
-	net.call("start_solo", "regions")
+	net.call("begin_solo", "regions")
 	while not bool(view.call("is_active")):
 		await get_tree().process_frame
 	var args: PackedStringArray = OS.get_cmdline_user_args()
@@ -135,10 +142,9 @@ func _demo_regions(view: Node) -> void:
 			var q: PackedStringArray = arg.trim_prefix("--pick=").split(",")
 			await get_tree().create_timer(2.0).timeout
 			view.call("select_tile", home + Vector2i(int(q[0]), int(q[1])))
-		elif arg.begins_with("--stats="): # screenshots: the statistics window on a tab (goods / people / money)
+		elif arg.begins_with("--stats="): # screenshots: the statistics window on a tab (production / storage / finance / people)
 			await get_tree().create_timer(3.0).timeout
-			get_node("RegionHUD").set("_stats_tab", arg.trim_prefix("--stats="))
-			get_node("RegionHUD").call("open_stats", -1)
+			get_node("RegionHUD").call("open_stats", -1, arg.trim_prefix("--stats="))
 		elif arg == "--upgrade": # screenshots: bricks in the hall, then every ready house becomes Рабочие
 			await get_tree().create_timer(20.0).timeout
 			var hall2: Object = ws.call("building", int((ws.get("players") as Array)[0].get("hq_id")))

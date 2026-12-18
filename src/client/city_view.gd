@@ -1663,6 +1663,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_tile(Vector2i(-1, -1))
 		elif key.pressed and not key.echo and key.keycode == KEY_R and mode == "build":
 			build_rot = (hover_rot + 1) % 4 # R turns the facade; the choice sticks until build mode ends
+			get_tree().call_group("game_audio", "play_cue", "ui.toggle")
 			_refresh_highlight()
 			get_viewport().set_input_as_handled()
 

@@ -1,5 +1,15 @@
 # Credits
 
+## Music and sound
+
+Music by **Kevin MacLeod (incompetech.com)**: *Fig Leaf Rag*, *Dances and Dames*, *Lobby Time* — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); *Deadly Roulette*, *Jazz Brunch* — [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Original recordings; runtime volume adjustment and crossfades.
+
+Effects: **Kenney**, [Interface Sounds](https://kenney.nl/assets/interface-sounds), CC0 1.0 ([WAV distribution by Calinou](https://github.com/Calinou/kenney-interface-sounds)); **rubberduck**, [100 CC0 SFX](https://opengameart.org/content/100-cc0-sfx) and [100 CC0 SFX #2](https://opengameart.org/content/100-cc0-sfx-2), CC0 1.0.
+
+Track-specific sources and license records: [audio provenance](assets/audio/licenses/SOURCES.md). Credits are also available from the game's sound settings.
+
+Fire effect: **PagDev**, [Fireplace Sound loop](https://opengameart.org/content/fireplace-sound-loop), CC0 1.0; three-second excerpt with fades, converted to PCM16.
+
 ## 3D models and textures
 
 | Asset | Author | License | Source |

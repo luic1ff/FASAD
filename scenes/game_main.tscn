@@ -1,9 +1,10 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://src/client/game_main.gd" id="1_main"]
 [ext_resource type="Script" path="res://src/client/camera_rig.gd" id="2_cam"]
 [ext_resource type="Script" path="res://src/client/city_view.gd" id="3_city"]
 [ext_resource type="Script" path="res://src/client/ui/hud.gd" id="4_hud"]
+[ext_resource type="Script" path="res://src/client/game_audio.gd" id="5_audio"]
 
 [sub_resource type="Environment" id="Env_night"]
 background_mode = 1
@@ -39,6 +40,9 @@ adjustment_saturation = 0.85
 
 [node name="GameMain" type="Node"]
 script = ExtResource("1_main")
+
+[node name="Audio" type="Node" parent="."]
+script = ExtResource("5_audio")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Env_night")

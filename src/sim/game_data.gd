@@ -254,16 +254,22 @@ func _validate_regions() -> bool:
 				return _fail("region tier upgrade needs unknown good '%s'" % good_id2)
 	if (regions.get("town_hall_levels", []) as Array).is_empty():
 		return _fail("regions.json must list town_hall_levels")
-	if (city.get("regions", []) as Array).is_empty() or (city.get("size", []) as Array).size() != 2:
-		return _fail("world_map.json needs 'regions' and 'size' [w, h]")
-	var types: Dictionary = city.get("district_types", {})
-	for r_var in city.get("regions", []):
-		var r: Dictionary = r_var
-		if not types.has(str(r.get("type", ""))) or (r.get("at", []) as Array).size() != 2 or not _is_number(r.get("size", null)):
-			return _fail("bad region in world_map.json: " + str(r))
-		for dep in r.get("deposits", []):
-			if not (regions.get("deposits", {}) as Dictionary).has(str(dep)):
-				return _fail("region '%s' has unknown deposit '%s'" % [str(r.get("name", "")), str(dep)])
+	if (city.get("size", []) as Array).size() != 2 or not _is_number(city.get("seed", null)):
+		return _fail("world_map.json needs 'size' [w, h] and 'seed'")
+	if not (city.get("district_types", {}) as Dictionary).has("region"):
+		return _fail("world_map.json needs the district type 'region'")
+	var count: Array = city.get("region_count", [])
+	if count.size() != 2 or int(count[0]) < 4 or int(count[1]) < int(count[0]):
+		return _fail("world_map.json needs 'region_count' [from, to], at least 4")
+	if (city.get("region_names", []) as Array).size() < int(count[1]):
+		return _fail("world_map.json needs at least %d region_names" % int(count[1]))
+	for g_var in city.get("resource_groups", []):
+		var group: Array = g_var
+		if group.size() != 2:
+			return _fail("a resource group in world_map.json must list two kinds: " + str(group))
+		for kind in group:
+			if not (regions.get("deposits", {}) as Dictionary).has(str(kind)) and not (regions.get("resources", {}) as Dictionary).has(str(kind)):
+				return _fail("world_map.json uses unknown resource '%s'" % str(kind))
 	return true
 
 

@@ -7,6 +7,8 @@ extends Node3D
 signal selection_changed(tile: Vector2i)
 signal mode_changed(mode: String, building_id: String)
 signal snapshot_applied()
+signal build_progress(text: String, part: float) # while the world is built piece by piece
+signal world_built() # a new map (every match has its own): forget everything about the old one
 signal layer_changed(underground: bool)
 
 const GameDataScript = preload("res://src/sim/game_data.gd")
@@ -32,6 +34,11 @@ var map: CityMapScript = null
 var snapshot: Dictionary = {}
 var local_player_id: int = -1
 var ready_world: bool = false
+var staged_build: bool = false # the loading screen is up: let it draw between the steps of the build
+var _building: bool = false
+var _build_ticket: int = 0 # grows when the world is dropped: a build under way stops
+var _waiting_snap: Dictionary = {} # the newest snapshot that came during the build
+var _world_id: int = -1 # NetService.world_id of the map on screen
 var mode: String = "select" # "select" | "build" | "road" | "demolish" | "found" | "move" | "copy" | "upgrade"
 var planning: bool = false # blueprints instead of buildings: placed free, built later
 var move_id: int = -1 # "move": the building picked up, -1 while choosing one
@@ -95,14 +102,19 @@ func is_active() -> bool:
 
 # ---------------------------------------------------------------- world setup
 
+# Awaits between the steps only while the loading screen is up; otherwise it runs in one go.
+# False: failed, or another match took its place meanwhile.
 func _build_world() -> bool:
+	_build_ticket += 1
+	var ticket: int = _build_ticket
+	_world_id = int(_net.get("world_id")) if _net != null else -1
 	data = GameDataScript.new()
 	if not data.load_all(GameDataScript.MODE_REGIONS):
 		push_error("RegionView: failed to load data/*.json")
 		return false
 	map = CityMapScript.new()
-	if not map.setup_regions(data.city, (data.regions.get("deposits", {}) as Dictionary).keys()):
-		push_error("RegionView: world generation failed")
+	if _net == null or not map.from_blob(_net.get("world_blob")): # the server made it, everyone gets the same
+		push_error("RegionView: no map from the server")
 		return false
 	_kit = KitScript.new()
 	if not _kit.load_visuals():
@@ -111,12 +123,16 @@ func _build_world() -> bool:
 	var ground: Node3D = Node3D.new()
 	ground.name = "Ground"
 	add_child(ground)
-	_build_ground(ground)
-	_build_water(ground)
-	_build_trees()
-	_build_deposit_stones(ground)
-	_build_mountains(ground)
-	_build_labels(ground)
+	for step in [["Рисуем землю...", 0.0, _build_ground.bind(ground)], ["Наливаем реки...", 0.45, _build_water.bind(ground)],
+			["Сажаем лес...", 0.5, _build_trees], ["Раскладываем залежи...", 0.65, _build_deposit_stones.bind(ground)],
+			["Поднимаем горы...", 0.72, _build_mountains.bind(ground)], ["Подписываем регионы...", 0.95, _build_labels.bind(ground)]]:
+		if staged_build:
+			build_progress.emit(str(step[0]), float(step[1]))
+			await get_tree().process_frame
+			await get_tree().process_frame # the second frame is drawn with the new text
+			if ticket != _build_ticket:
+				return false
+		(step[2] as Callable).call()
 	_roads_root = Node3D.new()
 	_roads_root.name = "Roads"
 	add_child(_roads_root)
@@ -125,7 +141,41 @@ func _build_world() -> bool:
 	add_child(_rings_root)
 	_build_cursors()
 	ready_world = true
+	world_built.emit()
 	return true
+
+
+# Frees the old map with everything standing on it, before a new one is built.
+func _drop_world() -> void:
+	_build_ticket += 1
+	_building = false
+	_waiting_snap = {}
+	if underground:
+		set_underground(false)
+	ready_world = false
+	for c in get_children():
+		remove_child(c)
+		c.queue_free()
+	_building_nodes.clear()
+	_truck_nodes.clear()
+	_truck_targets.clear()
+	_tree_chunks.clear()
+	_tree_hidden.clear()
+	_labels.clear()
+	_roads_root = null
+	_rings_root = null
+	_hover_box = null
+	_select_box = null
+	_ghost = null
+	_ghost_type = ""
+	_ghost_ring = null
+	_road_preview = null
+	_under = null
+	_rings_key = ""
+	_road_version = -1
+	_focused = false
+	selected_tile = Vector2i(-1, -1)
+	hovered_tile = Vector2i(-1, -1)
 
 
 func tile_to_world(t: Vector2) -> Vector3:
@@ -592,9 +642,23 @@ func apply_snapshot(snap: Dictionary) -> void:
 
 
 func _apply_snapshot(snap: Dictionary) -> void:
+	if bool(snap.get("loading", false)):
+		return # the old match is over
+	if (ready_world or _building) and _net != null and int(_net.get("world_id")) != _world_id:
+		_drop_world()
 	if not ready_world:
-		if not _build_world():
+		_waiting_snap = snap
+		if _building:
 			return
+		_building = true
+		var ticket: int = _build_ticket + 1
+		if not await _build_world():
+			if ticket == _build_ticket: # broken data, not a newer match
+				_building = false
+			return
+		_building = false
+		snap = _waiting_snap
+		_waiting_snap = {}
 	if not visible:
 		_enter()
 	snapshot = snap
@@ -686,6 +750,8 @@ func _leave() -> void:
 
 func _on_connection_status(_text: String, connected: bool, _hosting: bool, _player_id: int) -> void:
 	if not connected:
+		if _building:
+			_drop_world()
 		_clear_match()
 		_leave()
 
@@ -717,8 +783,6 @@ func _clear_match() -> void:
 	if ready_world:
 		map.apply_road_list(PackedInt32Array(), 0)
 		_rebuild_roads()
-		_tree_hidden.clear()
-		_build_trees()
 		for c in _rings_root.get_children():
 			c.queue_free()
 		set_mode("select", "")
@@ -1254,6 +1318,7 @@ func move_reason(b: Dictionary, anchor: Vector2i, rot: int) -> String:
 func rotate_build() -> void:
 	if mode == "build" or (mode == "move" and move_id >= 0):
 		build_rot = (hover_rot + 1) % 4
+		get_tree().call_group("game_audio", "play_cue", "ui.toggle")
 
 
 func blueprint_count() -> int:

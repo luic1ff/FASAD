@@ -1388,6 +1388,8 @@ func _build_journal(root: Control) -> void:
 
 func _toggle_journal(on: bool) -> void:
 	var opened: bool = on and _in_game()
+	if _journal_panel.visible != opened:
+		get_tree().call_group("game_audio", "play_cue", "ui.open" if opened else "ui.close")
 	_journal_shade.visible = opened
 	_journal_panel.visible = opened
 	if opened:
@@ -1517,6 +1519,9 @@ func _on_region_snapshot() -> void:
 func _show_menu(show: bool) -> void:
 	var in_game: bool = _in_game()
 	var opened: bool = show or not in_game
+	var audio: Node = get_tree().get_first_node_in_group("game_audio")
+	if audio != null:
+		audio.call("set_menu_open", opened)
 	if opened:
 		_toggle_journal(false)
 		if in_game and _net.get("is_solo") and not _net.get("is_paused"):

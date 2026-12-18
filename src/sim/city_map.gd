@@ -5,6 +5,7 @@ extends RefCounted
 # avenues across the city and streets subdivided per district (dense centre, big farm fields).
 # Server and every client build the same map from the same seed.
 
+const WorldGenScript = preload("res://src/sim/world_gen.gd")
 const SEA: int = 0
 const LAND: int = 1
 const RIVER: int = 2
@@ -34,7 +35,9 @@ var deposit: PackedByteArray = PackedByteArray() # 0 none, else 1 + index into d
 var deposit_kinds: Array[String] = []
 var region_resources: Array = [] # region -> Array[String] crops that grow only there
 var region_deposits: Array = [] # region -> Array[String] mineral kinds placed there
-var region_sizes: PackedFloat32Array = PackedFloat32Array()
+var town_sites: Array[Vector2i] = [] # region -> the recommended place for a town hall
+var world_seed: int = 0
+var world_report: Dictionary = {} # what world_gen.gd measured (server side)
 
 var _astar: AStarGrid2D = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -98,62 +101,45 @@ func setup(city: Dictionary) -> bool:
 
 # ---------------------------------------------------------------- the regions world
 
-# The «Регионы» world: continent, rivers, lakes, forests, regions grown around weighted seeds,
-# mineral deposits per region and no roads at all. Deterministic from world["seed"].
+# The «Регионы» world: a balanced continent made by world_gen.gd from world["seed"], without roads.
+# Only the server calls this; players get the same map through to_blob / from_blob.
 func setup_regions(world: Dictionary, deposit_names: Array) -> bool:
+	var gen: WorldGenScript = WorldGenScript.new()
+	if not gen.generate(world, deposit_names, int(world.get("seed", 1))):
+		return false
+	width = gen.width
+	height = gen.height
+	terrain = gen.terrain
+	forest = gen.forest
+	deposit = gen.deposit
+	deposit_kinds = gen.deposit_kinds
+	district_of = gen.district_of
+	district_names = gen.names
+	district_types.clear()
+	for _k in range(gen.names.size()):
+		district_types.append("region")
+	region_resources = gen.resources
+	region_deposits = gen.deposits
+	district_sizes = gen.sizes
+	district_centers = gen.centers
+	town_sites = gen.town_sites
+	start_tiles = gen.start_tiles
+	world_seed = int(world.get("seed", 1))
+	world_report = gen.report
+	_prepare_world()
+	return true
+
+
+# No roads yet, every tile closed to trucks.
+func _prepare_world() -> void:
 	is_world = true
-	var size: Array = world.get("size", [])
-	if size.size() != 2:
-		printerr("CityMap: world 'size' must be [w, h]")
-		return false
-	width = int(size[0])
-	height = int(size[1])
-	_rng.seed = int(world.get("seed", 1))
-	_noise.seed = int(world.get("seed", 1))
-	_noise.frequency = 1.0
-	_noise.fractal_octaves = 3
-	var n: int = width * height
-	terrain = PackedByteArray()
-	terrain.resize(n)
-	roads = PackedByteArray()
-	roads.resize(n)
-	road_owner = PackedInt32Array()
-	road_owner.resize(n)
-	road_owner.fill(-1)
-	district_of = PackedInt32Array()
-	district_of.resize(n)
-	district_of.fill(-1)
-	forest = PackedByteArray()
-	forest.resize(n)
-	deposit = PackedByteArray()
-	deposit.resize(n)
-	deposit_kinds.clear()
-	for k in deposit_names:
-		deposit_kinds.append(str(k))
 	bridges.clear()
-
-	_gen_coast(world)
-	for r_var in world.get("rivers", []):
-		_gen_river(r_var)
-	_gen_lakes(world.get("lakes", {}))
-	_drop_small_land(int(world.get("min_land_tiles", 200)))
-	_gen_regions(world)
-	_gen_mountains(world)
-	_gen_forest(world.get("forest", {}))
-	_gen_deposits(world)
-	_compute_region_centers()
-
-	start_tiles.clear()
-	for s_var in world.get("start_positions", []):
-		var near: Array = (s_var as Dictionary).get("near", [])
-		if near.size() != 2:
-			printerr("CityMap: bad start position ", s_var)
-			return false
-		start_tiles.append(_nearest_land(_frac_tile(near)))
-	if start_tiles.is_empty():
-		printerr("CityMap: no start positions")
-		return false
-
+	roads = PackedByteArray()
+	roads.resize(width * height)
+	road_owner = PackedInt32Array()
+	road_owner.resize(width * height)
+	road_owner.fill(-1)
+	_client_roads.clear()
 	_astar = AStarGrid2D.new()
 	_astar.region = Rect2i(0, 0, width, height)
 	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
@@ -161,146 +147,59 @@ func setup_regions(world: Dictionary, deposit_names: Array) -> bool:
 	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
 	_astar.update()
 	_astar.fill_solid_region(_astar.region, true)
-	return true
 
 
-func _gen_lakes(cfg: Dictionary) -> void:
-	if cfg.is_empty():
-		return
-	var freq: float = float(cfg.get("frequency", 0.05))
-	var threshold: float = float(cfg.get("threshold", 0.6))
-	for y in range(height):
-		for x in range(width):
-			var i: int = y * width + x
-			if terrain[i] == LAND and _noise.get_noise_2d(float(x) * freq + 311.0, float(y) * freq - 97.0) > threshold:
-				terrain[i] = RIVER
+const BLOB_MAX: int = 8 * 1024 * 1024
 
 
-# Weighted regions: each tile joins the seed with the smallest warped distance / size, so a region
-# of size 160 grows about twice as wide as one of 80. Borders wobble with noise.
-func _gen_regions(world: Dictionary) -> void:
+# The finished world, compressed (about 20 KB): public geography only, the same for every player.
+func to_blob() -> PackedByteArray:
+	var regions: PackedByteArray = PackedByteArray()
+	regions.resize(district_of.size())
+	for i in range(district_of.size()):
+		regions[i] = district_of[i] + 1 # 0 = sea
+	return var_to_bytes({
+		"seed": world_seed, "w": width, "h": height, "terrain": terrain, "regions": regions, "forest": forest,
+		"deposit": deposit, "kinds": deposit_kinds, "names": district_names, "resources": region_resources,
+		"deposits": region_deposits, "sizes": district_sizes, "centers": district_centers,
+		"sites": town_sites, "starts": start_tiles,
+	}).compress(FileAccess.COMPRESSION_GZIP)
+
+
+# Client side: the world the server sent. False if the data is damaged.
+func from_blob(blob: PackedByteArray) -> bool:
+	var raw: PackedByteArray = blob.decompress_dynamic(BLOB_MAX, FileAccess.COMPRESSION_GZIP)
+	var v: Variant = bytes_to_var(raw) if not raw.is_empty() else null
+	if typeof(v) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = v
+	width = int(d.get("w", 0))
+	height = int(d.get("h", 0))
+	var n: int = width * height
+	terrain = d.get("terrain", PackedByteArray())
+	forest = d.get("forest", PackedByteArray())
+	deposit = d.get("deposit", PackedByteArray())
+	var regions: PackedByteArray = d.get("regions", PackedByteArray())
+	if n <= 0 or terrain.size() != n or forest.size() != n or deposit.size() != n or regions.size() != n:
+		return false
+	district_of = PackedInt32Array()
+	district_of.resize(n)
+	for i in range(n):
+		district_of[i] = regions[i] - 1
+	world_seed = int(d.get("seed", 0))
+	deposit_kinds.assign(d.get("kinds", []))
+	district_names.assign(d.get("names", []))
 	district_types.clear()
-	district_names.clear()
-	region_resources.clear()
-	region_deposits.clear()
-	region_sizes = PackedFloat32Array()
-	var seeds: Array[Vector2] = []
-	for r_var in world.get("regions", []):
-		var r: Dictionary = r_var
-		district_types.append(str(r["type"]))
-		district_names.append(str(r.get("name", "")))
-		var at: Array = r["at"]
-		seeds.append(Vector2(float(at[0]) * float(width), float(at[1]) * float(height)))
-		region_sizes.append(float(r["size"]))
-		var res: Array[String] = []
-		for c in r.get("resources", []):
-			res.append(str(c))
-		region_resources.append(res)
-		var deps: Array[String] = []
-		for d in r.get("deposits", []):
-			deps.append(str(d))
-		region_deposits.append(deps)
-	var warp: float = float(world.get("region_warp", 10.0))
-	for y in range(height):
-		for x in range(width):
-			var i: int = y * width + x
-			if terrain[i] == SEA:
-				continue
-			var p: Vector2 = Vector2(x, y) + Vector2(
-				_noise.get_noise_2d(float(x) * 0.02, float(y) * 0.02 + 50.0) * warp,
-				_noise.get_noise_2d(float(x) * 0.02 + 70.0, float(y) * 0.02) * warp)
-			var best: int = 0
-			var best_d: float = INF
-			for k in range(seeds.size()):
-				var d: float = p.distance_to(seeds[k]) / region_sizes[k]
-				if d < best_d:
-					best_d = d
-					best = k
-			district_of[i] = best
-	district_sizes = PackedInt32Array()
-	district_sizes.resize(district_types.size())
-	for i2 in range(width * height):
-		if district_of[i2] >= 0:
-			district_sizes[district_of[i2]] += 1
-
-
-# Ridges of rock from ridged noise; every region that has ore (iron, coal, limestone) gets at least
-# one massif, because that ore is only found at the foot of a mountain.
-func _gen_mountains(world: Dictionary) -> void:
-	var cfg: Dictionary = world.get("mountains", {})
-	if cfg.is_empty():
-		return
-	var freq: float = float(cfg.get("frequency", 0.02))
-	var ridge: float = float(cfg.get("ridge", 0.9))
-	var mask_freq: float = float(cfg.get("mask_frequency", 0.008))
-	var mask_min: float = float(cfg.get("mask", 0.1))
-	var coast_gap: int = int(cfg.get("coast_gap", 4))
-	for y in range(height):
-		for x in range(width):
-			var i: int = y * width + x
-			if terrain[i] != LAND:
-				continue
-			var v: float = 1.0 - absf(_noise.get_noise_2d(float(x) * freq + 900.0, float(y) * freq - 300.0))
-			var m: float = _noise.get_noise_2d(float(x) * mask_freq - 50.0, float(y) * mask_freq + 777.0)
-			if v > ridge and m > mask_min and _far_from_water(Vector2i(x, y), coast_gap):
-				terrain[i] = MOUNTAIN
-	var ore: Array = cfg.get("ore_kinds", ["iron", "coal", "stone"])
-	var massif: int = int(cfg.get("massif_tiles", 70))
-	var counts: PackedInt32Array = PackedInt32Array()
-	counts.resize(district_types.size())
-	for i2 in range(width * height):
-		if terrain[i2] == MOUNTAIN and district_of[i2] >= 0:
-			counts[district_of[i2]] += 1
-	for r in range(district_types.size()):
-		var needs: bool = false
-		for k in region_deposits[r]:
-			if ore.has(str(k)):
-				needs = true
-		if not needs or counts[r] >= massif / 2:
-			continue
-		var start: Vector2i = district_centers_guess(r)
-		var blob: Array[int] = [start.y * width + start.x]
-		var guard: int = 0
-		while blob.size() < massif and guard < massif * 12:
-			guard += 1
-			var from: int = blob[_rng.randi() % blob.size()]
-			var nbrs: Array[int] = _neighbors_i(from)
-			var nb: int = nbrs[_rng.randi() % nbrs.size()]
-			if terrain[nb] == LAND and district_of[nb] == r and not blob.has(nb) and _far_from_water(Vector2i(nb % width, nb / width), coast_gap):
-				blob.append(nb)
-		if blob.size() > 4:
-			for t in blob:
-				terrain[t] = MOUNTAIN
-
-
-func _far_from_water(t: Vector2i, gap: int) -> bool:
-	for dy in range(-gap, gap + 1, 2):
-		for dx in range(-gap, gap + 1, 2):
-			var n: Vector2i = t + Vector2i(dx, dy)
-			if not in_bounds(n) or terrain[_i(n)] == SEA or terrain[_i(n)] == RIVER:
-				return false
+	for _k in range(district_names.size()):
+		district_types.append("region")
+	region_resources = d.get("resources", [])
+	region_deposits = d.get("deposits", [])
+	district_sizes = d.get("sizes", PackedInt32Array())
+	district_centers.assign(d.get("centers", []))
+	town_sites.assign(d.get("sites", []))
+	start_tiles.assign(d.get("starts", []))
+	_prepare_world()
 	return true
-
-
-# A land tile of the region well inside it (its seed area), for placing a massif.
-func district_centers_guess(region: int) -> Vector2i:
-	var sum: Vector2 = Vector2.ZERO
-	var n: int = 0
-	for i in range(width * height):
-		if district_of[i] == region and terrain[i] == LAND:
-			sum += Vector2(i % width, i / width)
-			n += 1
-	var mean: Vector2i = Vector2i((sum / float(maxi(1, n))).round())
-	var best: Vector2i = mean
-	var best_d: int = 1 << 30
-	for i2 in range(width * height):
-		if district_of[i2] == region and terrain[i2] == LAND and _far_from_water(Vector2i(i2 % width, i2 / width), 4):
-			var p: Vector2i = Vector2i(i2 % width, i2 / width) - mean
-			var d: int = p.x * p.x + p.y * p.y
-			if d < best_d:
-				best_d = d
-				best = Vector2i(i2 % width, i2 / width)
-	return best
 
 
 func is_mountain(t: Vector2i) -> bool:
@@ -314,78 +213,6 @@ func touches_mountain(rect: Rect2i) -> bool:
 			var inside: bool = x >= rect.position.x and x < rect.end.x and y >= rect.position.y and y < rect.end.y
 			var corner: bool = (x < rect.position.x or x >= rect.end.x) and (y < rect.position.y or y >= rect.end.y)
 			if not inside and not corner and is_mountain(Vector2i(x, y)):
-				return true
-	return false
-
-
-func _gen_forest(cfg: Dictionary) -> void:
-	if cfg.is_empty():
-		return
-	var freq: float = float(cfg.get("frequency", 0.03))
-	var threshold: float = float(cfg.get("threshold", 0.1))
-	var detail: float = float(cfg.get("detail", 0.3))
-	for y in range(height):
-		for x in range(width):
-			var i: int = y * width + x
-			if terrain[i] != LAND:
-				continue
-			var v: float = _noise.get_noise_2d(float(x) * freq - 400.0, float(y) * freq + 230.0) + _noise.get_noise_2d(float(x) * 0.3, float(y) * 0.3) * detail
-			if v > threshold:
-				forest[i] = 1
-
-
-# Blobs of each mineral the region lists: clay everywhere, rarer kinds where the map says so.
-func _gen_deposits(world: Dictionary) -> void:
-	var blobs: Dictionary = world.get("deposit_blobs", {})
-	var clay_cfg: Array = blobs.get("clay", [4, 5, 9])
-	var rare_cfg: Array = blobs.get("rare", [3, 4, 8])
-	var ore: Array = (world.get("mountains", {}) as Dictionary).get("ore_kinds", [])
-	var tiles_of: Array = [] # region -> Array[int] land tiles
-	var foot_of: Array = [] # region -> Array[int] land tiles beside a mountain
-	for _k in range(district_types.size()):
-		tiles_of.append([])
-		foot_of.append([])
-	for i in range(width * height):
-		if terrain[i] == LAND and district_of[i] >= 0:
-			(tiles_of[district_of[i]] as Array).append(i)
-			for n in _neighbors_i(i):
-				if terrain[n] == MOUNTAIN:
-					(foot_of[district_of[i]] as Array).append(i)
-					break
-	for r in range(district_types.size()):
-		var land: Array = tiles_of[r]
-		if land.is_empty():
-			continue
-		for kind in region_deposits[r]:
-			var kind_index: int = deposit_kinds.find(str(kind))
-			if kind_index < 0:
-				continue
-			var cfg: Array = clay_cfg if str(kind) == "clay" else rare_cfg
-			var at_foot: bool = ore.has(str(kind)) and not (foot_of[r] as Array).is_empty()
-			var pool: Array = foot_of[r] if at_foot else land
-			for _b in range(int(cfg[0])):
-				var start: int = int(pool[_rng.randi() % pool.size()])
-				var want: int = _rng.randi_range(int(cfg[1]), int(cfg[2]))
-				var blob: Array[int] = [start]
-				var guard: int = 0
-				while blob.size() < want and guard < want * 8:
-					guard += 1
-					var from: int = blob[_rng.randi() % blob.size()]
-					var nbrs: Array[int] = _neighbors_i(from)
-					var nb: int = nbrs[_rng.randi() % nbrs.size()]
-					if terrain[nb] == LAND and district_of[nb] == r and not blob.has(nb) and (not at_foot or _near_mountain(nb)):
-						blob.append(nb)
-				for t in blob:
-					deposit[t] = kind_index + 1
-					forest[t] = 0
-
-
-func _near_mountain(i: int) -> bool:
-	for n in _neighbors_i(i):
-		if terrain[n] == MOUNTAIN:
-			return true
-		for n2 in _neighbors_i(n):
-			if terrain[n2] == MOUNTAIN:
 				return true
 	return false
 
@@ -493,33 +320,6 @@ func road_list() -> PackedInt32Array:
 	_road_cache = out
 	_road_cache_version = road_version
 	return out
-
-
-# Centre of each region: its own tile nearest to the mean (one pass, then a short spiral).
-func _compute_region_centers() -> void:
-	district_centers.clear()
-	var sums: Array[Vector2] = []
-	for _k in range(district_types.size()):
-		sums.append(Vector2.ZERO)
-	for i in range(width * height):
-		if district_of[i] >= 0:
-			sums[district_of[i]] += Vector2(i % width, i / width)
-	for k in range(district_types.size()):
-		var mean: Vector2i = Vector2i((sums[k] / float(maxi(1, district_sizes[k]))).round())
-		var found: Vector2i = mean
-		var done: bool = district_at(mean) == k and is_land(mean)
-		var r: int = 1
-		while not done and r < maxi(width, height):
-			for dy in range(-r, r + 1):
-				for dx in range(-r, r + 1):
-					if done or maxi(absi(dx), absi(dy)) != r:
-						continue
-					var t: Vector2i = mean + Vector2i(dx, dy)
-					if district_at(t) == k and is_land(t):
-						found = t
-						done = true
-			r += 1
-		district_centers.append(found)
 
 
 var _client_roads: Dictionary = {} # client side: tile index -> owner, as of the last applied list

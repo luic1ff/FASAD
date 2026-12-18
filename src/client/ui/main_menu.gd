@@ -19,6 +19,8 @@ var _column: VBoxContainer
 var _home: VBoxContainer
 var _network: VBoxContainer
 var _settings: VBoxContainer
+var _audio_settings: VBoxContainer
+var _audio_credits: VBoxContainer
 var _confirm: VBoxContainer
 var _status: Label
 var _address: LineEdit
@@ -65,12 +67,15 @@ func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float
 	_home = _page()
 	_network = _page()
 	_settings = _page()
+	_audio_settings = _page()
+	_audio_credits = _page()
 	_confirm = _page()
 	_modes = _page()
 	_build_home()
 	_build_modes()
 	_build_network()
 	_build_settings(ui_scale, low, high)
+	_build_audio_settings()
 	_build_confirmation()
 	_status = _text(_column, "", 16)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -244,16 +249,22 @@ func _create_room() -> void:
 	if not _engine_ok():
 		set_status("Нужен Godot 4.8: у вас %s. С другой версией сетевая игра не соединится." % Engine.get_version_info().string)
 	_http.cancel_request()
+	var ticket: int = int(_net.get("load_ticket"))
+	_net.emit_signal("loading", "Создаём комнату...", 0.1)
 	var err: Error = _http.request(LOBBY_URL + "/api/rooms", ["content-type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"mode": _online_mode}))
 	if err != OK:
 		_creating = false
+		_net.emit_signal("loading", "", 0.0)
 		set_status("Нет связи с сервером (%d)" % err)
 		return
 	var res: Array = await _http.request_completed
 	_creating = false
+	if ticket != int(_net.get("load_ticket")): # cancelled: the empty room closes by itself
+		return
 	var body: Variant = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
 	var data: Dictionary = body if body is Dictionary else {}
 	if int(res[1]) != 201 or not data.has("code"):
+		_net.emit_signal("loading", "", 0.0)
 		set_status(str(data.get("error", "Сервер не ответил (%d)" % int(res[1]))))
 		return
 	_enter_room(str(data["code"]))
@@ -287,7 +298,7 @@ func _connect_to_game(host: bool) -> void:
 		_port.grab_focus()
 		return
 	if host:
-		_net.call("start_server", int(port), false, _server_mode)
+		_net.call("begin_server", int(port), _server_mode)
 	elif _address.text.strip_edges().is_empty():
 		set_status("Укажите IP или имя сервера.")
 		_address.grab_focus()
@@ -314,6 +325,7 @@ func _build_settings(value: float, low: float, high: float) -> void:
 	_settings.add_child(_scale_slider)
 	_preview_scale(value)
 	_action(_settings, "Масштаб по умолчанию", func() -> void: _scale_slider.value = 1.0)
+	_action(_settings, "Звук и музыка", func() -> void: _show_page(_audio_settings, _audio_settings))
 	_headline(_settings, "Управление", 23)
 	var keys: GridContainer = GridContainer.new()
 	keys.columns = 2
@@ -334,6 +346,44 @@ func _build_settings(value: float, low: float, high: float) -> void:
 
 func _preview_scale(value: float) -> void:
 	_scale_label.text = "Масштаб интерфейса   %d%%" % roundi(value * 100.0)
+
+
+func _build_audio_settings() -> void:
+	_headline(_audio_settings, "Звук и музыка")
+	var audio: Node = get_tree().get_first_node_in_group("game_audio")
+	for pair in [["Master", "Общая громкость"], ["Music", "Музыка"], ["Ambience", "Город и производство"], ["SFX", "Действия и события"], ["UI", "Интерфейс"]]:
+		var bus: String = str(pair[0])
+		var caption: String = str(pair[1])
+		var value: float = float(audio.call("get_volume", bus)) if audio != null else 0.8
+		var label: Label = _text(_audio_settings, "%s  %d%%" % [caption, roundi(value * 100.0)], 16)
+		var slider: HSlider = HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 1.0
+		slider.step = 0.01
+		slider.value = value
+		slider.custom_minimum_size.y = 24
+		slider.value_changed.connect(func(v: float) -> void:
+			label.text = "%s  %d%%" % [caption, roundi(v * 100.0)]
+			if is_instance_valid(audio):
+				audio.call("set_volume", bus, v))
+		slider.drag_ended.connect(func(_changed: bool) -> void:
+			if is_instance_valid(audio):
+				audio.call("play_cue", "ui.select"))
+		_audio_settings.add_child(slider)
+	_action(_audio_settings, "Авторы музыки и звуков", func() -> void: _show_page(_audio_credits, _audio_credits))
+	_action(_audio_settings, "Назад", func() -> void: _show_page(_settings, _scale_slider))
+	_headline(_audio_credits, "Авторы звука", 27)
+	var credits: RichTextLabel = RichTextLabel.new()
+	credits.custom_minimum_size = Vector2(WIDTH, 300)
+	credits.bbcode_enabled = true
+	credits.add_theme_font_size_override("normal_font_size", 14)
+	credits.text = FileAccess.get_file_as_string("res://assets/audio/licenses/credits.txt")
+	credits.meta_clicked.connect(func(meta: Variant) -> void:
+		var url: String = str(meta)
+		if url.begins_with("https://"):
+			OS.shell_open(url))
+	_audio_credits.add_child(credits)
+	_action(_audio_credits, "Назад", func() -> void: _show_page(_audio_settings, _audio_settings))
 
 
 func _build_confirmation() -> void:
@@ -376,7 +426,7 @@ func _start_or_resume() -> void:
 # Which game to start: the shared city as before, or the regions world (DESIGN.md §4.1).
 func _build_modes() -> void:
 	_headline(_modes, "Режим игры")
-	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void: _net.call("start_solo", "regions"), true)
+	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void: _net.call("begin_solo", "regions"), true)
 	var reg_note: Label = _text(_modes, "Большой мир из регионов: сами ставите ратушу где хотите, строите дома и дороги с деревни.", 15)
 	reg_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action(_modes, "Город  ·  старый режим", func() -> void: _net.call("start_solo", "city"))
@@ -386,11 +436,17 @@ func _build_modes() -> void:
 
 
 func _show_page(page: Control, focus: Control) -> void:
-	for item in [_home, _network, _settings, _confirm, _modes]:
+	for item in [_home, _network, _settings, _audio_settings, _audio_credits, _confirm, _modes]:
 		item.visible = item == page
 	set_status("")
 	_arrange()
-	focus.grab_focus()
+	if focus.focus_mode in [Control.FOCUS_CLICK, Control.FOCUS_ALL]:
+		focus.grab_focus()
+	else:
+		for child in focus.get_children():
+			if child is Control and child.focus_mode in [Control.FOCUS_CLICK, Control.FOCUS_ALL]:
+				child.grab_focus()
+				break
 
 
 func open(in_game: bool) -> void:
@@ -406,7 +462,11 @@ func open(in_game: bool) -> void:
 
 
 func back() -> void:
-	if _network.visible:
+	if _audio_credits.visible:
+		_show_page(_audio_settings, _audio_settings)
+	elif _audio_settings.visible:
+		_show_page(_settings, _scale_slider)
+	elif _network.visible:
 		_net.call("disconnect_peer", false)
 		_show_page(_home, _network_button)
 	elif _settings.visible:

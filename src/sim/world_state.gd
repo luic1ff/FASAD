@@ -37,6 +37,7 @@ class PlayerState:
 	var routes: Array[Dictionary] = []
 	var crate_ready_tick: int = 0
 	var goal_done: bool = false
+	var stats_history: Array[Dictionary] = [] # one sample a minute for the statistics charts (RegionsStats)
 
 
 class BuildingState:
@@ -91,6 +92,8 @@ class BuildingState:
 	var trade: Dictionary = {}
 	var trade_buy: Dictionary = {} # trade post: good -> keep your storehouses in this region topped up to this
 	var store_acc: float = 0.0
+	var work_load: float = 0.0 # «Регионы» statistics: smoothed share of the time a workshop works, 0..1
+	var tax_per_min: float = 0.0 # what a house pays now
 
 	func stock_of(good: String) -> int:
 		return int(stock.get(good, 0))
@@ -168,6 +171,7 @@ var pool: Dictionary = {}
 # «Регионы»: the neutral trader's price factor per good, shared by all players; the first player to reach the goal.
 var market: Dictionary = {}
 var winner: int = -1
+var sales_log: Array = [] # «Регионы»: last minute of clean sales and purchases [second, player, building, "store"|"trade"|"buy", good, price]
 var _dug_cache: Dictionary = {} # pid -> [dig_version, Array]
 var tick_number: int = 0
 var players: Array[PlayerState] = []
@@ -185,13 +189,16 @@ var _next_id: int = 1
 var _stat_second: int = -1
 
 
-func initialize(game_mode: String = GameDataScript.MODE_CITY) -> bool:
+# world_seed: the «Регионы» map of this match; 0 = the fixed one from data/world_map.json (tests).
+func initialize(game_mode: String = GameDataScript.MODE_CITY, world_seed: int = 0) -> bool:
 	mode = game_mode
 	data = GameDataScript.new()
 	if not data.load_all(game_mode):
 		return false
 	map = CityMapScript.new()
 	if is_regions():
+		if world_seed != 0:
+			data.city["seed"] = world_seed
 		if not map.setup_regions(data.city, (data.regions.get("deposits", {}) as Dictionary).keys()):
 			return false
 	elif not map.setup(data.city):
@@ -199,6 +206,7 @@ func initialize(game_mode: String = GameDataScript.MODE_CITY) -> bool:
 	pool.clear()
 	_dug_cache.clear()
 	market.clear()
+	sales_log.clear()
 	winner = -1
 	if is_regions():
 		var trader: Dictionary = data.reg_dict("trader")
@@ -649,6 +657,12 @@ func add_stat(pid: int, category: String, amount: float) -> void:
 	var idx: int = current_second() % STAT_WINDOW_SEC
 	buckets[idx] += amount
 	players[pid].stats[category] = buckets
+
+
+# Goods for clean money: kind "store" (general store) and "trade" (to the neutral trader) bring it, "buy" (from him) costs it.
+func add_sale(b: BuildingState, kind: String, good: String, price: int) -> void:
+	add_stat(b.owner, {"store": "sales", "trade": "trade", "buy": "imports"}[kind], float(price))
+	sales_log.append([current_second(), b.owner, b.id, kind, good, price])
 
 
 func stat_last_minute(pid: int, category: String) -> float:

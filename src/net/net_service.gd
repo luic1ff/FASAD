@@ -6,6 +6,7 @@ const WorldStateScript = preload("res://src/sim/world_state.gd")
 const Commands = preload("res://src/sim/commands.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Snapshot = preload("res://src/sim/snapshot.gd")
+const RegionsStats = preload("res://src/sim/regions_stats.gd")
 
 const DEFAULT_PORT: int = 7777
 const MAX_CATCHUP_STEPS: int = 5
@@ -13,6 +14,8 @@ const MAX_INTENTS_PER_PEER_PER_STEP: int = 4
 const MAX_QUEUE_SIZE: int = 64
 const HELLO_TIMEOUT_SEC: float = 5.0
 const HOST_PEER_ID: int = 1
+const STATS_COOLDOWN_MS: int = 400 # at most one statistics report per player in this time
+const STATS_MAX_BYTES: int = 8 * 1024 * 1024
 
 # Whitelist of intent actions and the payload keys each may carry (value = expected type).
 const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2", "all", "blueprint", "buy"] # missing = server picks
@@ -41,8 +44,11 @@ const INTENT_SCHEMA: Dictionary = {
 
 signal snapshot_received(snapshot: Dictionary)
 signal command_rejected(reason: String)
+signal command_succeeded(action: String, detail: Dictionary)
 signal connection_status_changed(status_text: String, connected: bool, hosting: bool, player_id: int)
 signal match_restarted()
+signal loading(text: String, part: float) # a match is being prepared; part 0..0.5, "" = given up
+signal stats_received(report: Dictionary) # «Регионы»: answer to request_stats, own towns only
 
 var is_server: bool = false
 var is_dedicated: bool = false
@@ -53,6 +59,8 @@ var sim_speed: int = 1
 var local_player_id: int = -1
 
 var _peer: MultiplayerPeer = null # ENet on a LAN, WebSocket for online rooms behind the lobby
+var world_blob: PackedByteArray = PackedByteArray() # «Регионы»: the map of this match, made by the server (CityMap.to_blob)
+var world_id: int = 0 # grows with every new map: views rebuild the world when it changes
 var room_code: String = "" # online room this client is in ("" = none): shown so friends can join
 var _remote_step: int = 0
 const WS_BUFFER: int = 8 * 1024 * 1024
@@ -66,6 +74,10 @@ var _command_queue: Array[Dictionary] = []
 var _intents_this_step: Dictionary = {} # peer_id -> int
 var _tick_accumulator: float = 0.0
 var _session_token: String = "" # client-side reconnect token
+var is_loading: bool = false # the next match is being made: the simulation stands still
+var load_ticket: int = 0 # grows when the session is dropped: work started for it is thrown away
+var _prepared: WorldStateScript = null # a world made in the background for the next _create_world
+var _stats_asked: Dictionary = {} # player_id -> msec of the last statistics request
 
 
 func _ready() -> void:
@@ -77,6 +89,47 @@ func _ready() -> void:
 
 
 # ---------------------------------------------------------------- session control
+
+# Solo or a LAN server from the menu: the world is made in the background while the loading screen shows.
+func begin_solo(mode: String) -> void:
+	if await _prepare_session(mode):
+		start_solo(mode)
+
+
+func begin_server(port: int, mode: String) -> void:
+	if await _prepare_session(mode):
+		start_server(port, false, mode)
+
+
+func _prepare_session(mode: String) -> bool:
+	if is_loading:
+		return false
+	disconnect_peer(false)
+	var ticket: int = load_ticket
+	loading.emit("Создаём карту...", 0.4)
+	var state: WorldStateScript = await _make_world(mode)
+	if ticket != load_ticket: # cancelled meanwhile
+		return false
+	_prepared = state
+	return true
+
+
+# A new world made on another thread (pure simulation code, no nodes). null = broken data files.
+func _make_world(mode: String) -> WorldStateScript:
+	var state: WorldStateScript = WorldStateScript.new()
+	var world_seed: int = _new_world_seed()
+	var done: Array[bool] = [false]
+	var task: int = WorkerThreadPool.add_task(func() -> void: done[0] = state.initialize(mode, world_seed), true)
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	return state if done[0] else null
+
+
+# A client that has asked to join and has no seat yet.
+func is_joining() -> bool:
+	return _peer != null and not is_server and local_player_id < 0
+
 
 func start_solo(mode: String = "city") -> Error:
 	disconnect_peer(false)
@@ -162,6 +215,8 @@ func disconnect_peer(emit_status: bool = true) -> void:
 		_peer = null
 	multiplayer.multiplayer_peer = null
 	room_code = ""
+	load_ticket += 1
+	is_loading = false
 	is_server = false
 	is_dedicated = false
 	is_solo = false
@@ -169,6 +224,7 @@ func disconnect_peer(emit_status: bool = true) -> void:
 	sim_speed = 1
 	local_player_id = -1
 	_world_state = null
+	world_blob = PackedByteArray()
 	_reset_session_tables(0)
 	if emit_status:
 		connection_status_changed.emit("Отключено", false, false, -1)
@@ -176,15 +232,34 @@ func disconnect_peer(emit_status: bool = true) -> void:
 
 func _create_world(mode: String = "city") -> Error:
 	game_mode = mode
-	var state: WorldStateScript = WorldStateScript.new()
-	if not state.initialize(mode):
+	var state: WorldStateScript = _prepared
+	_prepared = null
+	if state == null or state.mode != mode:
+		state = WorldStateScript.new()
+		if not state.initialize(mode, _new_world_seed()):
+			state = null
+	if state == null:
 		connection_status_changed.emit("Ошибка данных: проверьте data/*.json", false, false, -1)
 		return ERR_INVALID_DATA
 	_world_state = state
+	_publish_world()
 	is_paused = false
 	sim_speed = 1
 	_reset_session_tables(state.max_players())
 	return OK
+
+
+# A new «Регионы» map for every match. "--seed=N" repeats a map (its number is on the region map).
+static func _new_world_seed() -> int:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seed=") and arg.trim_prefix("--seed=").is_valid_int():
+			return int(arg.trim_prefix("--seed="))
+	return randi_range(1, 999999)
+
+
+func _publish_world() -> void:
+	world_blob = _world_state.map.to_blob() if _world_state.is_regions() else PackedByteArray()
+	world_id += 1
 
 
 func _claim_host_slot() -> void:
@@ -261,6 +336,18 @@ func request_set_speed(speed: int) -> void:
 		_rpc_request_set_speed.rpc_id(HOST_PEER_ID, speed)
 
 
+# «Регионы»: asks for the statistics of the own towns; the answer comes as stats_received.
+# since: the last minute of history the window already has (-1 = send all).
+func request_stats(since: int = -1) -> void:
+	if not _is_session_active():
+		return
+	if is_server:
+		if local_player_id >= 0 and _world_state != null and _world_state.is_regions():
+			stats_received.emit(RegionsStats.report(_world_state, local_player_id, since))
+	else:
+		_rpc_request_stats.rpc_id(HOST_PEER_ID, since)
+
+
 func request_rematch() -> void:
 	if not _is_session_active():
 		return
@@ -277,6 +364,8 @@ func _process(delta: float) -> void:
 	if not is_server or _world_state == null:
 		return
 	_expire_pending_peers(delta)
+	if is_loading:
+		return
 	_tick_accumulator += delta
 	var step: float = 1.0 / float(_world_state.data.tick_rate)
 	var steps: int = 0
@@ -301,6 +390,13 @@ func _server_step() -> void:
 		var res: Dictionary = Commands.apply_command(_world_state, cmd)
 		if not bool(res.get("ok", false)):
 			_send_rejection(sender_id, str(res.get("reason", "отказано")))
+		else:
+			# Return only the sender's sanitized intent, never simulation internals.
+			var detail: Dictionary = {"building_id": cmd.get("building_id", ""), "blueprint": cmd.get("blueprint", 0)}
+			if sender_id == HOST_PEER_ID and not is_dedicated:
+				command_succeeded.emit(str(cmd["action"]), detail)
+			elif multiplayer.has_multiplayer_peer():
+				_rpc_command_succeeded.rpc_id(sender_id, str(cmd["action"]), detail)
 
 	if not is_paused:
 		for _i in range(sim_speed):
@@ -360,7 +456,7 @@ func _send_rejection(peer_id: int, reason: String) -> void:
 		_rpc_command_rejected.rpc_id(peer_id, reason)
 
 
-func _broadcast_snapshots() -> void:
+func _broadcast_snapshots(everyone: bool = false) -> void:
 	if _world_state == null:
 		return
 	var time_control: bool = _time_control_allowed()
@@ -368,19 +464,29 @@ func _broadcast_snapshots() -> void:
 	for peer_id_var in _peer_to_player.keys():
 		var peer_id: int = int(peer_id_var)
 		var local: bool = peer_id == HOST_PEER_ID and _has_local_player()
-		if not local and _peer is WebSocketMultiplayerPeer and _remote_step % REMOTE_SNAPSHOT_EVERY != 0:
+		if not everyone and not local and _peer is WebSocketMultiplayerPeer and _remote_step % REMOTE_SNAPSHOT_EVERY != 0:
 			continue # over the internet half the snapshots are plenty: trucks glide between them
 		var snap: Dictionary = Snapshot.build_snapshot(_world_state, int(_peer_to_player[peer_id]))
 		snap["is_paused"] = is_paused
+		if is_loading:
+			snap["loading"] = true # everybody sees the loading screen until the new match comes
 		snap["sim_speed"] = sim_speed
 		snap["sim_speeds"] = (_world_state.data.balance["sim_speeds"] as Array).duplicate()
 		snap["time_control"] = time_control
 		snap["rematch_votes"] = _rematch_votes.size()
 		snap["humans"] = _peer_to_player.size()
 		if peer_id == HOST_PEER_ID and _has_local_player():
+			_note_loading(snap)
 			snapshot_received.emit(snap)
 		else:
 			_rpc_receive_snapshot.rpc_id(peer_id, snap)
+
+
+func _note_loading(snap: Dictionary) -> void:
+	if not is_server:
+		is_loading = bool(snap.get("loading", false))
+	if bool(snap.get("loading", false)):
+		loading.emit("Создаём новую карту...", 0.4)
 
 
 func _toggle_pause_from(peer_id: int) -> void:
@@ -403,24 +509,32 @@ func _set_speed_from(peer_id: int, speed: int) -> void:
 
 
 func _register_rematch_vote(peer_id: int) -> void:
-	if not _peer_to_player.has(peer_id) or _world_state == null:
+	if not _peer_to_player.has(peer_id) or _world_state == null or is_loading:
 		return
 	_rematch_votes[int(_peer_to_player[peer_id])] = true
 	for p_var in _peer_to_player.values():
 		if not _rematch_votes.has(int(p_var)):
 			_broadcast_snapshots()
 			return
-	_reset_match_state()
+	is_loading = true
+	var ticket: int = load_ticket
+	_broadcast_snapshots(true)
+	var fresh: WorldStateScript = await _make_world(game_mode)
+	if ticket != load_ticket:
+		return
+	is_loading = false
+	_reset_match_state(fresh)
 
 
-func _reset_match_state() -> void:
-	var fresh: WorldStateScript = WorldStateScript.new()
-	if not fresh.initialize(game_mode):
+func _reset_match_state(fresh: WorldStateScript) -> void:
+	if fresh == null:
 		_rematch_votes.clear()
 		for peer_id_var in _peer_to_player.keys():
 			_send_rejection(int(peer_id_var), "ошибка данных: проверьте data/*.json")
+		_broadcast_snapshots(true)
 		return
 	_world_state = fresh
+	_publish_world()
 	_command_queue.clear()
 	_rematch_votes.clear()
 	is_paused = false
@@ -438,7 +552,8 @@ func _reset_match_state() -> void:
 			match_restarted.emit()
 		else:
 			_rpc_match_restarted.rpc_id(peer_id)
-	_broadcast_snapshots()
+			_send_world(peer_id)
+	_broadcast_snapshots(true)
 
 
 func _expire_pending_peers(delta: float) -> void:
@@ -493,7 +608,18 @@ func _assign_slot(peer_id: int, token: String) -> void:
 	_world_state.activate_player(slot)
 	_peer_to_player[peer_id] = slot
 	_rpc_assign_player.rpc_id(peer_id, slot, _slot_tokens[slot])
+	_send_world(peer_id) # reliable and ordered: it arrives before the first snapshot
 	_broadcast_snapshots()
+
+
+func _leave_old_server() -> void:
+	disconnect_peer(false)
+	connection_status_changed.emit("У сервера другая версия игры: он не прислал карту", false, false, -1)
+
+
+func _send_world(peer_id: int) -> void:
+	if not world_blob.is_empty():
+		_rpc_receive_world.rpc_id(peer_id, world_blob)
 
 
 # ---------------------------------------------------------------- client callbacks
@@ -550,7 +676,32 @@ func _rpc_request_set_speed(speed: int) -> void:
 		_set_speed_from(multiplayer.get_remote_sender_id(), speed)
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_stats(since: int) -> void:
+	if not is_server or _world_state == null or not _world_state.is_regions():
+		return
+	var peer_id: int = multiplayer.get_remote_sender_id()
+	if not _peer_to_player.has(peer_id):
+		return
+	var pid: int = int(_peer_to_player[peer_id]) # always the sender's own towns
+	var now: int = Time.get_ticks_msec()
+	if now - int(_stats_asked.get(pid, -STATS_COOLDOWN_MS)) < STATS_COOLDOWN_MS:
+		return
+	_stats_asked[pid] = now
+	var raw: PackedByteArray = var_to_bytes(RegionsStats.report(_world_state, pid, since))
+	_rpc_receive_stats.rpc_id(peer_id, raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size())
+
+
 # ---------------------------------------------------------------- RPC: server -> client
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_receive_stats(packed: PackedByteArray, raw_size: int) -> void:
+	if raw_size <= 0 or raw_size > STATS_MAX_BYTES:
+		return
+	var report: Variant = bytes_to_var(packed.decompress(raw_size, FileAccess.COMPRESSION_ZSTD))
+	if report is Dictionary:
+		stats_received.emit(report)
+
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_assign_player(player_id: int, token: String) -> void:
@@ -560,15 +711,31 @@ func _rpc_assign_player(player_id: int, token: String) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func _rpc_receive_world(blob: PackedByteArray) -> void:
+	world_blob = blob
+	world_id += 1
+
+
+@rpc("authority", "call_remote", "reliable")
 func _rpc_receive_snapshot(snap: Dictionary) -> void:
 	is_paused = bool(snap.get("is_paused", false))
 	sim_speed = int(snap.get("sim_speed", 1))
+	_note_loading(snap)
+	if str(snap.get("mode", "city")) == "regions" and world_blob.is_empty(): # a server from before random maps
+		if _peer != null:
+			_leave_old_server.call_deferred()
+		return
 	snapshot_received.emit(snap)
 
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_command_rejected(reason: String) -> void:
 	command_rejected.emit(reason)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_command_succeeded(action: String, detail: Dictionary) -> void:
+	command_succeeded.emit(action, detail)
 
 
 @rpc("authority", "call_remote", "reliable")
