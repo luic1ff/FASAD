@@ -1,5 +1,5 @@
 {
-  "_comment": "layer 'basement' = hidden under one of your own buildings listed in 'hosts'. Only the owner sees it. launder_base_per_min = how much dirty money a shop can pass off as takings per minute (times district wealth, plus its real takings).",
+  "_comment": "layer 'basement' = underground: built on your own dug tiles (data/balance.json dig_*), only the owner sees it; 'front' = at least one tile must lie under your own surface building of these types (the door customers use). unlock_tier = needs a shop of yours in a district of that resident tier (1 = Рабочие). launder_base_per_min = how much dirty money a shop can pass off as takings per minute (times district wealth, plus its real takings).",
   "hq": {
     "name": "Контора", "buildable": false, "demolishable": false, "size": [2, 1],
     "cost": 0, "upkeep_per_min": 0, "storage": 30, "storage_all": true,
@@ -15,7 +15,7 @@
   },
   "farm": {
     "short": "Кукуруза",
-    "name": "Ферма", "size": [2, 2], "workers": 4, "cost": 250, "upkeep_per_min": 15, "storage": 16,
+    "name": "Ферма", "size": [2, 2], "workers": 4, "cost": 250, "upkeep_per_min": 10, "storage": 16,
     "recipe": {"inputs": {}, "outputs": {"corn": 4}, "cycle_sec": 20},
     "color": [0.85, 0.75, 0.3], "height": 0.5,
     "allowed_district_types": ["farmland"],
@@ -23,7 +23,7 @@
   },
   "orchard": {
     "short": "Сад",
-    "name": "Сад", "size": [2, 2], "workers": 3, "cost": 250, "upkeep_per_min": 15, "storage": 12,
+    "name": "Сад", "size": [2, 2], "workers": 3, "cost": 250, "upkeep_per_min": 10, "storage": 12,
     "recipe": {"inputs": {}, "outputs": {"fruit": 3}, "cycle_sec": 20},
     "color": [0.4, 0.7, 0.3], "height": 0.7,
     "allowed_district_types": ["farmland"],
@@ -31,7 +31,7 @@
   },
   "tobacco_farm": {
     "short": "Табак",
-    "name": "Табачная плантация", "size": [2, 2], "workers": 4, "cost": 300, "upkeep_per_min": 18, "storage": 12,
+    "name": "Табачная плантация", "size": [2, 2], "unlock_tier": 2, "workers": 4, "cost": 300, "upkeep_per_min": 12, "storage": 12,
     "recipe": {"inputs": {}, "outputs": {"tobacco": 3}, "cycle_sec": 20},
     "color": [0.45, 0.55, 0.25], "height": 0.6,
     "allowed_district_types": ["farmland"],
@@ -39,7 +39,7 @@
   },
   "cannery": {
     "short": "Консервы",
-    "name": "Консервный завод", "size": [2, 1], "workers": 5, "cost": 450, "upkeep_per_min": 35, "storage": 16,
+    "name": "Консервный завод", "size": [2, 1], "workers": 5, "cost": 450, "upkeep_per_min": 25, "storage": 16,
     "recipe": {"inputs": {"corn": 4}, "outputs": {"canned": 8}, "cycle_sec": 10},
     "color": [0.9, 0.9, 0.85], "height": 1.8,
     "allowed_district_types": ["farmland", "industrial", "port"],
@@ -47,7 +47,7 @@
   },
   "bottling": {
     "short": "Розлив",
-    "name": "Разливочный завод", "size": [2, 1], "workers": 5, "cost": 500, "upkeep_per_min": 35, "storage": 16,
+    "name": "Разливочный завод", "size": [2, 1], "workers": 5, "cost": 500, "upkeep_per_min": 25, "storage": 16,
     "recipe": {"inputs": {"fruit": 3}, "outputs": {"soda": 3}, "cycle_sec": 10},
     "color": [0.4, 0.6, 0.85], "height": 1.5,
     "allowed_district_types": ["industrial", "port", "farmland"],
@@ -55,7 +55,7 @@
   },
   "cigar_factory": {
     "short": "Сигары",
-    "name": "Сигарная фабрика", "size": [2, 1], "workers": 6, "cost": 650, "upkeep_per_min": 40, "storage": 12,
+    "name": "Сигарная фабрика", "size": [2, 1], "unlock_tier": 2, "workers": 6, "cost": 650, "upkeep_per_min": 30, "storage": 12,
     "recipe": {"inputs": {"tobacco": 3}, "outputs": {"cigars": 3}, "cycle_sec": 12},
     "color": [0.55, 0.35, 0.25], "height": 1.6,
     "allowed_district_types": ["industrial", "port"],
@@ -63,7 +63,7 @@
   },
   "grocery": {
     "short": "Бакалея",
-    "name": "Бакалея", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 20, "storage": 20,
+    "name": "Бакалея", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 14, "storage": 20,
     "sells": ["canned"], "launder_base_per_min": 30,
     "color": [0.8, 0.5, 0.3], "height": 1.2,
     "allowed_district_types": ["residential", "slums", "center", "cityhall", "port", "industrial"],
@@ -71,7 +71,7 @@
   },
   "diner": {
     "short": "Закусочная",
-    "name": "Закусочная", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 20, "storage": 20,
+    "name": "Закусочная", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 14, "storage": 20,
     "sells": ["soda"], "launder_base_per_min": 45,
     "color": [0.85, 0.3, 0.35], "height": 1.0,
     "allowed_district_types": ["residential", "slums", "center", "cityhall", "port", "industrial"],
@@ -79,36 +79,75 @@
   },
   "tobacconist": {
     "short": "Табачная",
-    "name": "Табачная лавка", "size": [1, 1], "workers": 2, "cost": 450, "upkeep_per_min": 25, "storage": 16,
+    "name": "Табачная лавка", "size": [1, 1], "unlock_tier": 2, "workers": 2, "cost": 450, "upkeep_per_min": 18, "storage": 16,
     "sells": ["cigars"], "launder_base_per_min": 70,
     "color": [0.6, 0.4, 0.25], "height": 1.2,
     "allowed_district_types": ["residential", "center", "cityhall"],
     "description": "Продаёт сигары богачам. Дорогой товар — удобно отмывать."
   },
+  "mash_vat": {
+    "short": "Чан",
+    "name": "Бродильный чан", "layer": "basement", "buildable": false, "size": [1, 1],
+    "workers": 2, "cost": 300, "upkeep_per_min": 8, "storage": 12, "heat_per_min": 1.5,
+    "recipe": {"inputs": {"corn": 3}, "outputs": {"mash": 3}, "cycle_sec": 10},
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Ставит брагу из кукурузы. Первый шаг любого спиртного."
+  },
   "still": {
     "short": "Куб",
     "name": "Самогонный куб", "layer": "basement", "buildable": false, "size": [1, 1],
-    "hosts": ["farm", "cannery", "bottling", "warehouse"],
     "workers": 2, "cost": 400, "upkeep_per_min": 10, "storage": 12, "heat_per_min": 6.0,
-    "recipe": {"inputs": {"corn": 4}, "outputs": {"moonshine": 4}, "cycle_sec": 12},
+    "recipe": {"inputs": {"mash": 3}, "outputs": {"moonshine": 3}, "cycle_sec": 12},
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Гонит самогон из кукурузы. Пахнет: днём соседи замечают больше, чем ночью."
+    "description": "Гонит самогон из браги. Пахнет: днём соседи замечают больше, чем ночью."
+  },
+  "liquor_room": {
+    "short": "Ликёр",
+    "name": "Ликёрный цех", "layer": "basement", "buildable": false, "size": [2, 1], "unlock_tier": 2,
+    "workers": 3, "cost": 700, "upkeep_per_min": 18, "storage": 12, "heat_per_min": 4.0,
+    "recipe": {"inputs": {"moonshine": 2, "fruit": 2}, "outputs": {"liquor": 2}, "cycle_sec": 15},
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Настаивает самогон на фруктах. Ликёр — роскошь служащих и богачей."
+  },
+  "whiskey_still": {
+    "short": "Перегон",
+    "name": "Перегонный аппарат", "layer": "basement", "buildable": false, "size": [2, 1], "unlock_tier": 3,
+    "workers": 3, "cost": 900, "upkeep_per_min": 22, "storage": 12, "heat_per_min": 7.0,
+    "recipe": {"inputs": {"mash": 4}, "outputs": {"raw_whiskey": 2}, "cycle_sec": 15},
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Двойная перегонка браги в молодой спирт для виски."
+  },
+  "aging_cellar": {
+    "short": "Бочки",
+    "name": "Бочковый погреб", "layer": "basement", "buildable": false, "size": [2, 2], "unlock_tier": 3,
+    "workers": 2, "cost": 800, "upkeep_per_min": 15, "storage": 20, "heat_per_min": 0.5,
+    "recipe": {"inputs": {"raw_whiskey": 4}, "outputs": {"whiskey": 4}, "cycle_sec": 60},
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Виски зреет в дубовых бочках. Долго, тихо и очень дорого."
   },
   "speakeasy": {
     "short": "Спикизи",
     "name": "Спикизи", "layer": "basement", "buildable": false, "size": [1, 1],
-    "hosts": ["grocery", "diner", "tobacconist"],
+    "front": ["grocery", "diner", "tobacconist"],
     "workers": 2, "cost": 500, "upkeep_per_min": 15, "storage": 16, "heat_per_sale": 0.6,
-    "sells": ["moonshine"],
+    "sells": ["moonshine", "liquor"],
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Подпольный бар под лавкой. Самогон берут вечером и ночью, платят грязными."
+    "description": "Подпольный бар. Вход — через вашу лавку сверху. Пьют вечером и ночью, платят грязными."
+  },
+  "jazz_club": {
+    "short": "Джаз",
+    "name": "Джаз-клуб", "layer": "basement", "buildable": false, "size": [2, 1], "unlock_tier": 3,
+    "front": ["diner", "tobacconist"],
+    "workers": 4, "cost": 1200, "upkeep_per_min": 30, "storage": 16, "heat_per_sale": 0.35,
+    "sells": ["liquor", "whiskey"],
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Ночной клуб для богатых: ликёр и виски. Вход через закусочную или табачную лавку."
   },
   "stash": {
     "short": "Тайник",
     "name": "Тайник", "layer": "basement", "buildable": false, "size": [1, 1],
-    "hosts": ["warehouse", "hq"],
-    "workers": 0, "cost": 250, "upkeep_per_min": 5, "storage": 30, "stores": ["moonshine"],
+    "workers": 0, "cost": 250, "upkeep_per_min": 5, "storage": 40, "stores": ["mash", "moonshine", "liquor", "raw_whiskey", "whiskey"],
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Прячет самогон, пока бары не готовы его принять."
+    "description": "Прячет спиртное в сети туннелей, пока бары не готовы его принять."
   }
 }

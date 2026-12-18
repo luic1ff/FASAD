@@ -10,3 +10,10 @@
 | City Kit (Roads) (`assets/kenney/roads/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/city-kit-roads |
 | Car Kit (`assets/kenney/cars/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/car-kit |
 
+
+## Fonts
+
+| Font | Author | License | Source |
+|---|---|---|---|
+| Playfair Display (`assets/fonts/PlayfairDisplay.ttf`, titles) | The Playfair Display Project Authors | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) | https://github.com/google/fonts/tree/main/ofl/playfairdisplay |
+| Oswald (`assets/fonts/Oswald.ttf`, interface text) | The Oswald Project Authors | SIL Open Font License 1.1 (`assets/fonts/OFL-Oswald.txt`) | https://github.com/google/fonts/tree/main/ofl/oswald |

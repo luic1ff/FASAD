@@ -55,6 +55,8 @@ func _ready() -> void:
 			view.call("set_mode", "build", arg.trim_prefix("--build="))
 		elif arg == "--demo2": # screenshots: a still under the farm, a speakeasy under the shop, hot streets
 			await _demo_underworld(net, view)
+		elif arg == "--under":
+			view.call("set_underground", true)
 		elif arg == "--underworld":
 			var btn: Button = get_node("HUD").get("_under_btn")
 			btn.button_pressed = true
@@ -65,14 +67,35 @@ func _ready() -> void:
 
 
 func _demo_underworld(net: Node, view: Node) -> void:
+	# A tunnel from the farm, a vat and a still beside it; a bar under the grocery; hot streets.
 	var pid: int = int(net.get("local_player_id"))
-	var hosts: Dictionary = {"farm": "still", "grocery": "speakeasy"}
+	var ws: Object = net.get("_world_state")
+	var farm: Dictionary = {}
+	var shop: Dictionary = {}
 	for b_var in (view.get("snapshot") as Dictionary).get("buildings", []):
 		var b: Dictionary = b_var
-		if int(b["owner"]) == pid and hosts.has(str(b["type"])):
-			net.call("submit_intent", "build_basement", {"basement_id": hosts[str(b["type"])], "x": b["x"], "y": b["y"]})
-			hosts.erase(str(b["type"]))
-	var ws: Object = net.get("_world_state")
+		if int(b["owner"]) != pid:
+			continue
+		if str(b["type"]) == "farm" and farm.is_empty():
+			farm = b
+		elif str(b["type"]) == "grocery" and shop.is_empty():
+			shop = b
+	var ps: Object = (ws.get("players") as Array)[pid]
+	ps.set("dirty", int(ps.get("dirty")) + 4000)
+	if not farm.is_empty():
+		var fx: int = int(farm["x"])
+		var fy: int = int(farm["y"])
+		net.call("submit_intent", "dig", {"x": fx, "y": fy, "x2": fx + 3, "y2": fy + 1})
+		await get_tree().create_timer(0.3).timeout
+		net.call("submit_intent", "build_under", {"building_id": "mash_vat", "x": fx + 2, "y": fy, "rot": 0})
+		net.call("submit_intent", "build_under", {"building_id": "still", "x": fx + 3, "y": fy, "rot": 0})
+		net.call("submit_intent", "build_under", {"building_id": "stash", "x": fx + 2, "y": fy + 1, "rot": 0})
+	if not shop.is_empty():
+		var sx: int = int(shop["x"])
+		var sy: int = int(shop["y"])
+		net.call("submit_intent", "dig", {"x": sx, "y": sy, "x2": sx + 1, "y2": sy})
+		await get_tree().create_timer(0.3).timeout
+		net.call("submit_intent", "build_under", {"building_id": "speakeasy", "x": sx, "y": sy, "rot": 0})
 	var home: Vector2i = (view.get("map") as Object).get("start_tiles")[0]
 	var di: int = int((view.get("map") as Object).call("district_at", home))
 	var d: Object = (ws.get("districts") as Array)[di]
@@ -81,3 +104,4 @@ func _demo_underworld(net: Node, view: Node) -> void:
 	d.set("heat", heat)
 	for _i in range(20):
 		await get_tree().process_frame
+

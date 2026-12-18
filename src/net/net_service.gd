@@ -15,15 +15,16 @@ const HELLO_TIMEOUT_SEC: float = 5.0
 const HOST_PEER_ID: int = 1
 
 # Whitelist of intent actions and the payload keys each may carry (value = expected type).
-const OPTIONAL_INTENT_KEYS: Array[String] = ["rot"] # missing = server picks
+const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2"] # missing = server picks
 const INTENT_SCHEMA: Dictionary = {
 	"build": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT},
 	"demolish": {"x": TYPE_INT, "y": TYPE_INT},
 	"toggle_building": {"x": TYPE_INT, "y": TYPE_INT},
 	"buy_truck": {},
-	"build_basement": {"basement_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT},
-	"toggle_basement": {"x": TYPE_INT, "y": TYPE_INT},
-	"burn_basement": {"x": TYPE_INT, "y": TYPE_INT},
+	"dig": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT},
+	"build_under": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT},
+	"toggle_under": {"x": TYPE_INT, "y": TYPE_INT},
+	"burn_under": {"x": TYPE_INT, "y": TYPE_INT},
 	"set_launder": {"x": TYPE_INT, "y": TYPE_INT, "level": TYPE_INT},
 	"bribe": {"district": TYPE_INT},
 }

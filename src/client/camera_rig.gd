@@ -28,6 +28,7 @@ var _target_yaw: float = 30.0
 var _yaw: float = 30.0
 var _target_pitch: float = -50.0
 var _pitch: float = -50.0
+var _floor_y: float = 0.0 # the street, or the tunnels below it
 
 
 func _ready() -> void:
@@ -114,6 +115,7 @@ func _process(delta: float) -> void:
 	_pitch = lerpf(_pitch, _target_pitch, rk)
 	rotation_degrees = Vector3(_pitch, _yaw, 0.0)
 	_camera.position = Vector3(0.0, 0.0, _current_zoom)
+	global_position.y = lerpf(global_position.y, _floor_y, clampf(4.0 * delta, 0.0, 1.0))
 
 
 func _text_field_focused() -> bool:
@@ -135,3 +137,8 @@ func _horizontal_forward() -> Vector3:
 func _clamp_position() -> void:
 	global_position.x = clampf(global_position.x, bounds_min.x, bounds_max.x)
 	global_position.z = clampf(global_position.z, bounds_min.y, bounds_max.y)
+
+
+# Sink below the street (or come back up): the camera glides down to the tunnels.
+func set_floor(y: float) -> void:
+	_floor_y = y

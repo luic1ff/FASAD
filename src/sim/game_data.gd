@@ -18,6 +18,7 @@ const REQUIRED_BALANCE_KEYS: Array[String] = [
 	"case_rumor_heat", "case_drop_heat", "case_check_heat", "case_warrant_heat", "case_check_sec",
 	"case_search_sec", "check_clean_heat", "search_clean_heat", "bribe_inspector", "bribe_inspector_heat",
 	"bribe_judge", "bribe_judge_heat", "raid_seal_sec", "raid_dirty_seize", "raid_fine", "raid_heat_after",
+	"dig_cost_per_tile", "dig_max_per_command", "tunnel_carry_per_sec", "check_radius", "search_radius", "raid_collapse_radius",
 ]
 const REQUIRED_POPULATION_KEYS: Array[String] = [
 	"upgrade_satisfaction", "upgrade_pop_ratio", "downgrade_satisfaction", "upgrade_sec", "downgrade_sec", "luxury_pop_bonus",
@@ -129,13 +130,12 @@ func _validate() -> bool:
 		for good_id in b.get("stores", []):
 			if not goods.has(good_id):
 				return _fail("building '%s' stores unknown good '%s'" % [type_id, good_id])
-		if str(b.get("layer", "")) == "basement":
-			var hosts: Array = b.get("hosts", [])
-			if hosts.is_empty():
-				return _fail("basement '%s' needs 'hosts'" % type_id)
-			for h in hosts:
-				if not buildings.has(str(h)) or str((buildings[str(h)] as Dictionary).get("layer", "")) == "basement":
-					return _fail("basement '%s' has a bad host '%s'" % [type_id, str(h)])
+		for h in b.get("front", []):
+			if not buildings.has(str(h)) or str((buildings[str(h)] as Dictionary).get("layer", "")) == "basement":
+				return _fail("basement '%s' has a bad front '%s'" % [type_id, str(h)])
+		var unlock: Variant = b.get("unlock_tier", 1)
+		if not _is_number(unlock) or int(unlock) < 1:
+			return _fail("building '%s' needs unlock_tier >= 1" % type_id)
 
 	if tiers.is_empty():
 		return _fail("population.json must list tiers")
@@ -246,7 +246,7 @@ func building_def(type_id: String) -> Dictionary:
 
 
 func is_storage(type_id: String) -> bool:
-	return bool(building_def(type_id).get("storage_all", false))
+	return bool(building_def(type_id).get("storage_all", false)) or building_def(type_id).has("stores")
 
 
 func requests_of(type_id: String) -> Array[String]:
@@ -292,13 +292,17 @@ func is_basement(type_id: String) -> bool:
 	return str(building_def(type_id).get("layer", "")) == "basement"
 
 
-# Basement types that may hide under a building of this type.
-func basements_for_host(host_type: String) -> Array[String]:
+# Surface building types a basement's door may open through ('front'); empty = no door needed.
+func front_of(type_id: String) -> Array[String]:
 	var out: Array[String] = []
-	for t in basement_types:
-		if (building_def(t).get("hosts", []) as Array).has(host_type):
-			out.append(t)
+	for t in building_def(type_id).get("front", []):
+		out.append(str(t))
 	return out
+
+
+# Resident tier (1 = Рабочие) a player must sell to before this building can be built.
+func unlock_tier(type_id: String) -> int:
+	return int(building_def(type_id).get("unlock_tier", 1))
 
 
 func pop_f(key: String) -> float:

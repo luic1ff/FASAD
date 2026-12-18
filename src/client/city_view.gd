@@ -5,10 +5,12 @@ extends Node3D
 signal selection_changed(tile: Vector2i)
 signal mode_changed(mode: String, building_id: String)
 signal snapshot_applied()
+signal layer_changed(underground: bool)
 
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 const KitScript = preload("res://src/client/kit.gd")
+const UndergroundScript = preload("res://src/client/underground_view.gd")
 
 const TILE: float = 2.0
 const PLAYER_COLORS: Array[Color] = [
@@ -72,6 +74,13 @@ func _ready() -> void:
 	_build_ground()
 	_spawn_traffic()
 	_build_cursor_meshes()
+	_under = UndergroundScript.new()
+	_under.name = "Underground"
+	add_child(_under)
+	_under.setup(self)
+	var moon: Light3D = get_node_or_null("../Moon") as Light3D
+	if moon != null:
+		moon.light_cull_mask = 1 # the moon lights the street, not the tunnels
 	_net = get_node_or_null("/root/NetService")
 	if _net != null:
 		_net.connect("snapshot_received", apply_snapshot)
@@ -739,9 +748,11 @@ func _build_cursor_meshes() -> void:
 	_hover_box = _box(Vector3(TILE * 0.96, 0.06, TILE * 0.96), Vector3.ZERO, Color(1, 1, 1, 0.25), self)
 	(_hover_box.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_hover_box.visible = false
+	_hover_box.layers = 3
 	_select_box = _box(Vector3(TILE * 1.02, 0.08, TILE * 1.02), Vector3.ZERO, Color(1.0, 0.85, 0.3, 0.6), self)
 	(_select_box.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_select_box.visible = false
+	_select_box.layers = 3
 	_ghost_mat = StandardMaterial3D.new()
 	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1091,8 +1102,8 @@ func _check_sales(e: Dictionary) -> void:
 	var sold: int = int(e["sold_total"])
 	var before: int = int(_sold_seen.get(id, sold))
 	_sold_seen[id] = sold
-	var node_id: int = int(e.get("host", id)) if str(e.get("layer", "")) == "basement" else id
-	if sold <= before or not _building_nodes.has(node_id):
+	var room: bool = str(e.get("layer", "")) == "basement"
+	if sold <= before or (not room and not _building_nodes.has(id)):
 		return
 	var sells: Array = data.building_def(str(e["type"])).get("sells", [])
 	if sells.is_empty():
@@ -1100,9 +1111,15 @@ func _check_sales(e: Dictionary) -> void:
 	var good: String = str(sells[0])
 	var d: Dictionary = district_info(map.district_at(Vector2i(int(e["x"]), int(e["y"]))))
 	var price: float = float((data.goods.get(good, {}) as Dictionary).get("base_price", 0)) * pow(float(d.get("wealth", 1.0)), data.bal_f("price_wealth_exp"))
-	var node: Node3D = _building_nodes[node_id]
+	var pos: Vector3
+	if room: # a bar below: the dollars float up in the tunnels, or over the street when you are above
+		pos = rect_center(building_rect(e)) + Vector3(0, (UndergroundScript.FLOOR_Y + 2.0) if underground else 2.4, 0)
+	else:
+		var node: Node3D = _building_nodes[id]
+		pos = node.position + Vector3(0, float(node.get_meta("label_h", 2.0)) - 0.4, 0)
 	var dirty: bool = data.is_illegal(good)
-	var l: Label3D = _world_label(44, node.position + Vector3(0, float(node.get_meta("label_h", 2.0)) - (0.9 if dirty else 0.4), 0))
+	var l: Label3D = _world_label(44, pos)
+	l.layers = 3
 	l.text = "+$%d" % roundi(price * float(sold - before))
 	l.modulate = Color(0.8, 0.55, 1.0) if dirty else Color(0.55, 1.0, 0.45)
 	add_child(l)
@@ -1284,18 +1301,24 @@ func _update_hover() -> void:
 	var dir: Vector3 = cam.project_ray_normal(mouse)
 	if absf(dir.y) < 0.0001:
 		return
-	var t: float = -origin.y / dir.y
+	var t: float = (pick_y() - origin.y) / dir.y
 	if t < 0.0:
 		return
 	var tile: Vector2i = world_to_tile(origin + dir * t)
 	if not map.in_bounds(tile):
 		_hover_box.visible = false
 		_set_ghost_visible(false)
+		_under.hide_cursors()
 		return
 	hovered_tile = tile
 	var pos: Vector3 = tile_to_world(Vector2(tile))
-	_hover_box.visible = mode != "build"
-	_hover_box.position = pos + Vector3(0, 0.05, 0)
+	_hover_box.visible = mode != "build" and mode != "dig"
+	_hover_box.position = pos + Vector3(0, pick_y() + 0.05, 0)
+	hover_block_reason = ""
+	if underground:
+		_set_ghost_visible(false)
+		_update_under_cursor(tile)
+		return
 	if mode == "build":
 		var rot: int = build_rot
 		if rot < 0:
@@ -1311,7 +1334,107 @@ func _update_hover() -> void:
 		_ghost_mat.albedo_color = Color(0.3, 0.9, 0.4, 0.5) if hover_block_reason == "" else Color(0.95, 0.25, 0.2, 0.5)
 	else:
 		_set_ghost_visible(false)
-		hover_block_reason = ""
+
+
+# ---------------------------------------------------------------- underground: digging and rooms
+
+var underground: bool = false
+var _under: UndergroundScript = null
+var _under_by_tile: Dictionary = {} # Vector2i -> own underground room entry
+var _dig_start: Vector2i = Vector2i(-1, -1)
+var _under_env: Environment = null
+
+
+func pick_y() -> float:
+	return UndergroundScript.FLOOR_Y + UndergroundScript.ROCK_H * 0.5 if underground else 0.0
+
+
+# Down into the tunnels (or back up): the camera sinks below the street, the city above is traced
+# on the rock, and the build bar offers digging and rooms.
+func set_underground(on: bool) -> void:
+	if on == underground:
+		return
+	underground = on
+	set_mode("select", "")
+	select_tile(Vector2i(-1, -1))
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null:
+		cam.cull_mask = UndergroundScript.LAYER if on else 1
+		if on and _under_env == null:
+			_under_env = _under.make_environment()
+		cam.environment = _under_env if on else null
+	if _camera_rig != null and _camera_rig.has_method("set_floor"):
+		_camera_rig.call("set_floor", UndergroundScript.FLOOR_Y if on else 0.0)
+	_under.hide_cursors()
+	layer_changed.emit(on)
+
+
+func _update_under_cursor(tile: Vector2i) -> void:
+	_under.hide_cursors()
+	if mode == "dig":
+		var a: Vector2i = _dig_start if _dig_start.x >= 0 else tile
+		var lo: Vector2i = Vector2i(mini(a.x, tile.x), mini(a.y, tile.y))
+		var hi: Vector2i = Vector2i(maxi(a.x, tile.x), maxi(a.y, tile.y))
+		var tiles: Array[Vector2i] = []
+		var colors: Array[Color] = []
+		var cap: int = data.bal_i("dig_max_per_command")
+		var count: int = (hi.x - lo.x + 1) * (hi.y - lo.y + 1)
+		var cost: int = 0
+		for y in range(lo.y, hi.y + 1):
+			for x in range(lo.x, hi.x + 1):
+				var t: Vector2i = Vector2i(x, y)
+				tiles.append(t)
+				if count > cap or not map.is_land(t):
+					colors.append(Color(0.95, 0.25, 0.2, 0.55))
+				elif _under.dug.has(t):
+					colors.append(Color(0.8, 0.8, 0.8, 0.25))
+				else:
+					colors.append(Color(0.35, 1.0, 0.45, 0.55))
+					cost += data.bal_i("dig_cost_per_tile")
+		_under.show_rect(tiles, colors)
+		hover_block_reason = ("за раз не больше %d клеток" % cap) if count > cap else ""
+		dig_preview_cost = cost
+	elif mode == "build":
+		var rot: int = maxi(0, build_rot)
+		hover_rot = rot
+		hover_block_reason = under_block_reason(build_type, tile, rot)
+		_under.show_ghost(map.footprint(tile, data.building_size(build_type), rot), hover_block_reason == "")
+
+
+var dig_preview_cost: int = 0
+
+
+# Client mirror of the server's rule for an underground room (the server decides).
+func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
+	var me: Dictionary = my_player()
+	var need: int = data.unlock_tier(type_id)
+	if need > int(me.get("unlocked_tier", 1)):
+		return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))
+	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
+	var fronts: Array[String] = data.front_of(type_id)
+	var door: bool = fronts.is_empty()
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var t: Vector2i = Vector2i(x, y)
+			if not _under.dug.has(t):
+				return "сначала выройте здесь помещение"
+			if _under_by_tile.has(t):
+				return "место под землёй занято"
+			var above: Dictionary = _buildings_by_tile.get(t, {})
+			if not above.is_empty() and int(above["owner"]) == local_player_id and fronts.has(str(above["type"])):
+				door = true
+	if not door:
+		return "нужен вход: под своей лавкой (%s)" % ", ".join(_names(fronts))
+	if int(me.get("money", 0)) + int(me.get("dirty", 0)) < roundi(float(data.building_def(type_id).get("cost", 0))):
+		return "не хватает денег"
+	return ""
+
+
+func _names(types: Array[String]) -> PackedStringArray:
+	var out: PackedStringArray = []
+	for t in types:
+		out.append(str(data.building_def(t).get("name", t)))
+	return out
 
 
 func _set_ghost_visible(on: bool) -> void:
@@ -1386,7 +1509,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			_on_left_click()
+			if underground and mode == "dig" and map.in_bounds(hovered_tile):
+				_dig_start = hovered_tile # drag out a tunnel, release to dig
+			else:
+				_on_left_click()
+		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _dig_start.x >= 0:
+			if map.in_bounds(hovered_tile) and hover_block_reason == "":
+				_send("dig", {"x": _dig_start.x, "y": _dig_start.y, "x2": hovered_tile.x, "y2": hovered_tile.y})
+			_dig_start = Vector2i(-1, -1)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and not mb.pressed:
 			var dragged: bool = _camera_rig != null and bool(_camera_rig.call("rmb_was_drag"))
 			if not dragged and mode != "select":
@@ -1409,11 +1539,11 @@ func _on_left_click() -> void:
 	match mode:
 		"build":
 			if hover_block_reason == "":
-				_send("build", {"building_id": build_type, "x": hovered_tile.x, "y": hovered_tile.y, "rot": hover_rot})
+				_send("build_under" if underground else "build", {"building_id": build_type, "x": hovered_tile.x, "y": hovered_tile.y, "rot": hover_rot})
 		"demolish":
 			var b: Dictionary = building_at(hovered_tile)
 			if not b.is_empty() and int(b["owner"]) == local_player_id:
-				_send("demolish", {"x": hovered_tile.x, "y": hovered_tile.y})
+				_send("burn_under" if underground else "demolish", {"x": hovered_tile.x, "y": hovered_tile.y})
 		_:
 			select_tile(hovered_tile)
 
@@ -1427,6 +1557,9 @@ func set_mode(new_mode: String, type_id: String) -> void:
 	mode = new_mode
 	build_type = type_id
 	build_rot = -1
+	_dig_start = Vector2i(-1, -1)
+	if _under != null:
+		_under.hide_cursors()
 	if mode != "build":
 		_set_ghost_visible(false)
 	_refresh_highlight()
@@ -1440,7 +1573,7 @@ func select_tile(tile: Vector2i) -> void:
 		var b: Dictionary = building_at(tile)
 		var r: Rect2i = building_rect(b) if not b.is_empty() else Rect2i(tile, Vector2i.ONE)
 		(_select_box.mesh as BoxMesh).size = Vector3(TILE * float(r.size.x) + 0.04, 0.08, TILE * float(r.size.y) + 0.04)
-		_select_box.position = rect_center(r) + Vector3(0, 0.06, 0)
+		_select_box.position = rect_center(r) + Vector3(0, pick_y() + 0.06, 0)
 	_refresh_links()
 	selection_changed.emit(tile)
 
@@ -1461,6 +1594,8 @@ func my_player() -> Dictionary:
 
 
 func building_at(tile: Vector2i) -> Dictionary:
+	if underground:
+		return _under_by_tile.get(tile, {})
 	return _buildings_by_tile.get(tile, {})
 
 
@@ -1480,6 +1615,7 @@ var _skyline_mat: ShaderMaterial = null
 static func _night_light(l: Light3D) -> Light3D:
 	l.set_meta("base_energy", l.light_energy)
 	l.add_to_group("night_light")
+	l.light_cull_mask = 1 # street lights never reach the tunnels
 	return l
 
 
@@ -1514,6 +1650,7 @@ func set_underworld(on: bool) -> void:
 	_refresh_underworld()
 	_refresh_district_labels()
 	for n in _basement_nodes.values():
+		(n as Node3D).visible = on and not underground
 		((n as Node3D).get_node("Label") as Label3D).visible = on
 
 
@@ -1557,6 +1694,18 @@ func _refresh_underworld() -> void:
 # Your basements: a purple glow frame round the host, and (in the underworld view) what is down there.
 func _refresh_basements(list: Array[Dictionary]) -> void:
 	var seen: Dictionary = {}
+	_under_by_tile.clear()
+	var own: Array = []
+	for b_var in _buildings_by_id.values():
+		var sb: Dictionary = b_var
+		if int(sb["owner"]) == local_player_id and not sb.has("layer"):
+			own.append(sb)
+	for e0 in list:
+		var r0: Rect2i = building_rect(e0)
+		for ty in range(r0.position.y, r0.end.y):
+			for tx in range(r0.position.x, r0.end.x):
+				_under_by_tile[Vector2i(tx, ty)] = e0
+	_under.apply(snapshot, my_player(), own, list)
 	var purple: Color = _uw_color("basement_color", Color(0.7, 0.4, 1.0))
 	for e in list:
 		var id: int = int(e["id"])
@@ -1581,6 +1730,7 @@ func _refresh_basements(list: Array[Dictionary]) -> void:
 			root.add_child(l)
 			_basement_nodes[id] = root
 		var node: Node3D = _basement_nodes[id]
+		node.visible = underworld and not underground
 		var lbl: Label3D = node.get_node("Label")
 		var status: String = str(e.get("status", "ok"))
 		var name_txt: String = str(data.building_def(str(e["type"])).get("name", ""))

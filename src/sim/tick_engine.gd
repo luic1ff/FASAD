@@ -14,6 +14,7 @@ const Underworld = preload("res://src/sim/underworld.gd")
 static func tick(state: WorldStateScript) -> void:
 	state.tick_number += 1
 	state.roll_stat_window()
+	state.refresh_networks()
 	_production(state)
 	_sales(state)
 	if state.tick_number % state.data.bal_i("dispatch_interval_ticks") == 0:

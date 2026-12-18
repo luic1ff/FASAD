@@ -5,7 +5,7 @@
   "start_trucks": 2,
   "max_trucks": 12,
   "truck_cost": 200,
-  "truck_upkeep_per_min": 8,
+  "truck_upkeep_per_min": 6,
   "truck_capacity": 8,
   "truck_speed_tiles_per_sec": 2.5,
   "min_truck_load": 4,
@@ -22,7 +22,7 @@
   "no_customers_sec": 30,
   "max_events": 30,
   "_people": "Workers: every 1000 residents give workers_per_1000_pop hands; buildings hire from districts within commute_tiles (nearest first, older buildings first) and pay the wage of the district the worker lives in.",
-  "workers_per_1000_pop": 10,
+  "workers_per_1000_pop": 15,
   "commute_tiles": 18,
   "_influence": "Influence 0..100 per player per district drifts towards your share of local jobs, shops and sales. control_threshold makes the district yours: cheaper land there.",
   "influence_job_weight": 3.0,
@@ -61,5 +61,12 @@
   "raid_seal_sec": 90,
   "raid_dirty_seize": 0.4,
   "raid_fine": 300,
-  "raid_heat_after": 35
+  "raid_heat_after": 35,
+  "_underground": "Digging: each tile costs dig_cost_per_tile (dirty money first), must touch your dug tiles or lie under your own building (an entrance). Goods move freely inside one connected network (tunnel_carry_per_sec per building); your surface buildings above the network are hatches: trucks and farms reach it through them. Police: a check finds running illegal rooms within check_radius tiles of the address, a search finds any within search_radius; a raid destroys them and caves in tunnels within raid_collapse_radius.",
+  "dig_cost_per_tile": 25,
+  "dig_max_per_command": 64,
+  "tunnel_carry_per_sec": 6,
+  "check_radius": 3,
+  "search_radius": 6,
+  "raid_collapse_radius": 2
 }

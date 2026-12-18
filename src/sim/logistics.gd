@@ -35,7 +35,7 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 			continue
 		b.logistics_issue = ""
 		b.issue_good = ""
-		if b.paused:
+		if b.paused or (b.under and not state.has_hatch(b)):
 			continue
 		for good in data.requests_of(b.type_id):
 			var need: int = state.free_space(b, good)
@@ -72,7 +72,7 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 	var push_fraction: float = data.bal_f("push_fraction")
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != pid or data.is_storage(b.type_id):
+		if b.owner != pid or data.is_storage(b.type_id) or b.access.x < 0:
 			continue
 		var threshold: int = maxi(min_load, ceili(float(data.storage_of(b.type_id)) * push_fraction))
 		for good in data.offers_of(b.type_id):
@@ -104,7 +104,9 @@ static func _best_source(state: WorldStateScript, dest: WorldStateScript.Buildin
 	var best_score: int = 1 << 30
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != dest.owner or b.id == dest.id or b.available(good) <= 0:
+		if b.owner != dest.owner or b.id == dest.id or b.available(good) <= 0 or b.access.x < 0:
+			continue
+		if b.net >= 0 and b.net == dest.net: # the same tunnels carry it, no truck needed
 			continue
 		if not data.offers_of(b.type_id).has(good):
 			continue
@@ -134,7 +136,7 @@ static func _best_storage(state: WorldStateScript, src: WorldStateScript.Buildin
 	var min_load: int = state.data.bal_i("min_truck_load")
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != src.owner or not state.data.is_storage(b.type_id):
+		if b.owner != src.owner or not state.data.is_storage(b.type_id) or b.access.x < 0 or (b.net >= 0 and b.net == src.net):
 			continue
 		if state.free_space(b, good) < min_load:
 			continue

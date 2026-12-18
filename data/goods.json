@@ -3,8 +3,12 @@
   "corn": {"name": "Кукуруза", "color": [0.95, 0.8, 0.25]},
   "fruit": {"name": "Фрукты", "color": [0.5, 0.8, 0.3]},
   "tobacco": {"name": "Табачный лист", "color": [0.55, 0.42, 0.22]},
-  "canned": {"name": "Консервы", "color": [0.85, 0.45, 0.3], "consumer": true, "base_price": 8, "demand_per_1000_per_min": 40, "wealth_demand_exp": 0.0, "importance": 1.0, "demand_by_phase": {"dawn": 1.3, "day": 1.2, "dusk": 0.8, "night": 0.25}},
-  "soda": {"name": "Газировка", "color": [0.4, 0.65, 0.95], "consumer": true, "base_price": 12, "demand_per_1000_per_min": 22, "wealth_demand_exp": 0.5, "importance": 0.8, "demand_by_phase": {"dawn": 0.4, "day": 1.0, "dusk": 1.5, "night": 0.9}},
+  "canned": {"name": "Консервы", "color": [0.85, 0.45, 0.3], "consumer": true, "base_price": 10, "demand_per_1000_per_min": 40, "wealth_demand_exp": 0.0, "importance": 1.0, "demand_by_phase": {"dawn": 1.3, "day": 1.2, "dusk": 0.8, "night": 0.25}},
+  "soda": {"name": "Газировка", "color": [0.4, 0.65, 0.95], "consumer": true, "base_price": 14, "demand_per_1000_per_min": 22, "wealth_demand_exp": 0.5, "importance": 0.8, "demand_by_phase": {"dawn": 0.4, "day": 1.0, "dusk": 1.5, "night": 0.9}},
   "cigars": {"name": "Сигары", "color": [0.55, 0.33, 0.18], "consumer": true, "base_price": 22, "demand_per_1000_per_min": 12, "wealth_demand_exp": 0.5, "importance": 0.8, "demand_by_phase": {"dawn": 0.3, "day": 0.9, "dusk": 1.4, "night": 1.2}},
+  "mash": {"name": "Брага", "color": [0.78, 0.66, 0.42], "illegal": true},
+  "raw_whiskey": {"name": "Молодой спирт", "color": [0.85, 0.75, 0.6], "illegal": true},
+  "liquor": {"name": "Ликёр", "color": [0.9, 0.35, 0.55], "consumer": true, "illegal": true, "base_price": 45, "demand_per_1000_per_min": 10, "wealth_demand_exp": 0.4, "importance": 0.0, "demand_by_phase": {"dawn": 0.2, "day": 0.4, "dusk": 1.4, "night": 1.6}},
+  "whiskey": {"name": "Виски", "color": [0.85, 0.55, 0.2], "consumer": true, "illegal": true, "base_price": 90, "demand_per_1000_per_min": 6, "wealth_demand_exp": 0.3, "importance": 0.0, "demand_by_phase": {"dawn": 0.1, "day": 0.3, "dusk": 1.3, "night": 1.8}},
   "moonshine": {"name": "Самогон", "color": [0.72, 0.45, 0.9], "consumer": true, "illegal": true, "base_price": 30, "demand_per_1000_per_min": 16, "wealth_demand_exp": 0.3, "importance": 0.0, "demand_by_phase": {"dawn": 0.2, "day": 0.35, "dusk": 1.3, "night": 1.8}}
 }

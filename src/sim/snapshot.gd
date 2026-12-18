@@ -33,6 +33,9 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 		if p.player_id == viewer:
 			e["money"] = p.money
 			e["dirty"] = p.dirty
+			e["unlocked_tier"] = state.unlocked_tier(p.player_id)
+			e["dig_version"] = state.dig_version
+			e["dug"] = _dug_tiles(state, p.player_id) # your tunnels: nobody else ever gets them
 			e["income_min"] = roundi(state.stat_last_minute(p.player_id, "sales"))
 			e["upkeep_min"] = roundi(state.stat_last_minute(p.player_id, "upkeep"))
 			e["wages_min"] = roundi(state.stat_last_minute(p.player_id, "wages"))
@@ -106,9 +109,10 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			e["wage_min"] = snappedf(b.wage_per_min, 0.1)
 			if b.is_basement():
 				e["layer"] = "basement"
-				e["host"] = b.host_id
+				e["net"] = b.net
+				e["hatch"] = state.has_hatch(b)
 			else:
-				e["basement"] = b.basement_id
+				e["net"] = b.net
 				e["launder"] = b.launder
 				e["launder_limit"] = roundi(b.launder_limit)
 				e["launder_rate"] = roundi(b.launder_rate)
@@ -133,3 +137,12 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	if viewer >= 0 and viewer < players.size():
 		(players[viewer] as Dictionary)["trucks_idle"] = idle
 	return snap
+
+
+# Tile indices (y * width + x) of the viewer's dug tiles.
+static func _dug_tiles(state: WorldStateScript, pid: int) -> Array:
+	var out: Array = []
+	for i in range(state.under_owner.size()):
+		if state.under_owner[i] == pid:
+			out.append(i)
+	return out

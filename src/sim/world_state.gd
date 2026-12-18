@@ -55,9 +55,10 @@ class BuildingState:
 	var sale_accum: Dictionary = {} # good -> float
 	var last_sale_tick: int = 0
 	var sold_total: int = 0
-	# Two layers: a basement is its own building that shares the host's footprint and street door.
-	var host_id: int = -1 # basement: the legal building above it
-	var basement_id: int = -1 # legal building: what hides below, -1 none
+	# Two layers: an underground room sits on its owner's dug tiles; goods reach it through tunnels
+	# and hatches (your surface buildings above the same tunnel network).
+	var under: bool = false
+	var net: int = -1 # tunnel network: rooms in it, or the network a surface building opens into
 	var sealed_until: int = 0 # tick: closed by the police after a raid
 	# Laundering (legal shops): 0 off, 1 within the plausible limit, 2 over it.
 	var launder: int = 0
@@ -74,7 +75,7 @@ class BuildingState:
 		return int(stock.get(good, 0)) - int(reserved_out.get(good, 0))
 
 	func is_basement() -> bool:
-		return host_id >= 0
+		return under
 
 
 class TruckState:
@@ -139,7 +140,13 @@ var map: CityMapScript = null
 var tick_number: int = 0
 var players: Array[PlayerState] = []
 var buildings: Dictionary = {} # id -> BuildingState (insertion ordered = deterministic)
-var tile_to_building: Dictionary = {} # Vector2i -> id (street layer only; basements hide under their host)
+var tile_to_building: Dictionary = {} # Vector2i -> id (street layer)
+var under_to_building: Dictionary = {} # Vector2i -> id (underground rooms)
+var under_owner: PackedInt32Array = PackedInt32Array() # tile index -> player who dug it, -1 rock
+var under_net: PackedInt32Array = PackedInt32Array() # tile index -> network id, -1 rock
+var net_hatches: Dictionary = {} # network id -> Array[int] surface building ids above it
+var nets_dirty: bool = true
+var dig_version: int = 0
 var trucks: Dictionary = {} # id -> TruckState
 var districts: Array[DistrictState] = []
 var _next_id: int = 1
@@ -159,6 +166,14 @@ func initialize() -> bool:
 	_stat_second = -1
 	buildings.clear()
 	tile_to_building.clear()
+	under_to_building.clear()
+	under_owner.resize(map.width * map.height)
+	under_owner.fill(-1)
+	under_net.resize(map.width * map.height)
+	under_net.fill(-1)
+	net_hatches.clear()
+	nets_dirty = true
+	dig_version = 0
 	trucks.clear()
 
 	players.clear()
@@ -309,6 +324,7 @@ func add_building(owner: int, type_id: String, anchor: Vector2i, rot: int) -> Bu
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			tile_to_building[Vector2i(x, y)] = b.id
+	nets_dirty = true # it may stand over a tunnel: a new hatch
 	return b
 
 
@@ -316,37 +332,170 @@ func remove_building(id: int) -> void:
 	if not buildings.has(id):
 		return
 	var b: BuildingState = buildings[id]
-	if b.is_basement():
-		var host: BuildingState = building(b.host_id)
-		if host != null:
-			host.basement_id = -1
-		buildings.erase(id)
-		return
-	if b.basement_id >= 0: # the cellar goes with the house
-		remove_building(b.basement_id)
+	var index: Dictionary = under_to_building if b.under else tile_to_building
 	for y in range(b.tile.y, b.tile.y + b.size.y):
 		for x in range(b.tile.x, b.tile.x + b.size.x):
-			tile_to_building.erase(Vector2i(x, y))
+			index.erase(Vector2i(x, y))
 	buildings.erase(id)
+	nets_dirty = true
 
 
-# A hidden basement under `host`: same footprint and street door, its own stock, crew and recipe.
-func add_basement(host: BuildingState, type_id: String) -> BuildingState:
+# ---------------------------------------------------------------- the underground
+
+func tile_index(t: Vector2i) -> int:
+	return t.y * map.width + t.x
+
+
+func dug_by(t: Vector2i) -> int:
+	return under_owner[tile_index(t)] if map.in_bounds(t) else -1
+
+
+# "" if `pid` may dig this tile: dry land, solid rock, and next to their tunnels or under their own
+# building (that is an entrance).
+func dig_block_reason(pid: int, t: Vector2i) -> String:
+	if not map.in_bounds(t) or not map.is_land(t):
+		return "под водой не копают"
+	if dug_by(t) >= 0:
+		return "уже вырыто" if dug_by(t) == pid else "здесь чужие туннели"
+	var above: BuildingState = building_at(t)
+	if above != null and above.owner == pid:
+		return ""
+	for dir in CityMapScript.DIRS:
+		if dug_by(t + dir) == pid:
+			return ""
+	return "копать можно от своих туннелей или из-под своего здания"
+
+
+func dig(pid: int, t: Vector2i) -> void:
+	under_owner[tile_index(t)] = pid
+	nets_dirty = true
+	dig_version += 1
+
+
+# Caves in a tile (police raid): whatever room stood on it is lost with it.
+func collapse(t: Vector2i) -> void:
+	if dug_by(t) < 0:
+		return
+	if under_to_building.has(t):
+		remove_building(int(under_to_building[t]))
+	under_owner[tile_index(t)] = -1
+	nets_dirty = true
+	dig_version += 1
+
+
+# "" if an underground room of `type_id` fits: every tile dug by `pid` and free, and (bars) a door
+# through one of the player's own shops above.
+func under_block_reason(pid: int, type_id: String, anchor: Vector2i, rot: int) -> String:
+	if rot < 0 or rot > 3 or not map.in_bounds(anchor):
+		return "здесь нельзя"
+	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
+	var fronts: Array[String] = data.front_of(type_id)
+	var has_door: bool = fronts.is_empty()
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var t: Vector2i = Vector2i(x, y)
+			if dug_by(t) != pid:
+				return "сначала выройте здесь помещение"
+			if under_to_building.has(t):
+				return "место под землёй занято"
+			var above: BuildingState = building_at(t)
+			if above != null and above.owner == pid and fronts.has(above.type_id):
+				has_door = true
+	if not has_door:
+		var names: PackedStringArray = []
+		for ft in fronts:
+			names.append(str(data.building_def(ft).get("name", ft)))
+		return "нужен вход: поставьте под своей лавкой (%s)" % ", ".join(names)
+	return ""
+
+
+func add_under(owner: int, type_id: String, anchor: Vector2i, rot: int) -> BuildingState:
+	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
 	var b: BuildingState = BuildingState.new()
 	b.id = new_id()
 	b.type_id = type_id
-	b.owner = host.owner
-	b.tile = host.tile
-	b.size = host.size
-	b.rot = host.rot
-	b.access = host.access
-	b.district = host.district
-	b.host_id = host.id
+	b.owner = owner
+	b.under = true
+	b.tile = rect.position
+	b.size = rect.size
+	b.rot = rot
+	b.access = Vector2i(-1, -1) # set by refresh_networks: the street door of its nearest hatch
+	b.district = maxi(0, map.district_at(rect.position + rect.size / 2))
 	b.last_sale_tick = tick_number
-	b.labor_sources = host.labor_sources.duplicate()
+	b.labor_sources = _labor_sources(rect)
 	buildings[b.id] = b
-	host.basement_id = b.id
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			under_to_building[Vector2i(x, y)] = b.id
+	nets_dirty = true
 	return b
+
+
+func under_at(t: Vector2i) -> BuildingState:
+	if not under_to_building.has(t):
+		return null
+	return buildings.get(int(under_to_building[t]), null)
+
+
+# Tunnel networks (flood fill of each player's dug tiles), hatches over them, and the street door
+# every underground room uses for trucks: the nearest hatch of its network.
+func refresh_networks() -> void:
+	if not nets_dirty:
+		return
+	nets_dirty = false
+	under_net.fill(-1)
+	net_hatches.clear()
+	var next_net: int = 0
+	for i in range(under_owner.size()):
+		if under_owner[i] < 0 or under_net[i] >= 0:
+			continue
+		var pid: int = under_owner[i]
+		var stack: Array[int] = [i]
+		under_net[i] = next_net
+		while not stack.is_empty():
+			var c: int = stack.pop_back()
+			var ct: Vector2i = Vector2i(c % map.width, floori(float(c) / float(map.width)))
+			for dir in CityMapScript.DIRS:
+				var nt: Vector2i = ct + dir
+				if not map.in_bounds(nt):
+					continue
+				var ni: int = tile_index(nt)
+				if under_owner[ni] == pid and under_net[ni] < 0:
+					under_net[ni] = next_net
+					stack.append(ni)
+		next_net += 1
+	for b_var in buildings.values():
+		var b: BuildingState = b_var
+		b.net = -1
+		if b.under:
+			b.net = under_net[tile_index(b.tile)]
+			continue
+		for y in range(b.tile.y, b.tile.y + b.size.y):
+			for x in range(b.tile.x, b.tile.x + b.size.x):
+				var idx: int = tile_index(Vector2i(x, y))
+				if under_owner[idx] == b.owner:
+					b.net = under_net[idx]
+		if b.net >= 0:
+			if not net_hatches.has(b.net):
+				net_hatches[b.net] = []
+			(net_hatches[b.net] as Array).append(b.id)
+	for b_var2 in buildings.values():
+		var u: BuildingState = b_var2
+		if not u.under:
+			continue
+		u.access = Vector2i(-1, -1)
+		var best: int = 1 << 30
+		var here: Vector2i = u.tile + u.size / 2
+		for h_id in net_hatches.get(u.net, []):
+			var h: BuildingState = building(int(h_id))
+			var dist: int = absi(h.tile.x - here.x) + absi(h.tile.y - here.y)
+			if dist < best:
+				best = dist
+				u.access = h.access
+
+
+func has_hatch(b: BuildingState) -> bool:
+	return b.access.x >= 0
 
 
 func is_sealed(b: BuildingState) -> bool:
@@ -482,3 +631,23 @@ func day_phase() -> String:
 
 func day_ticks() -> int:
 	return roundi(data.bal_f("day_length_min") * 60.0 * float(data.tick_rate))
+
+
+# ---------------------------------------------------------------- progression
+
+# Highest resident tier (1 = Рабочие) the player sells to: it unlocks buildings (unlock_tier).
+func unlocked_tier(pid: int) -> int:
+	var best: int = 1
+	for b_var in buildings.values():
+		var b: BuildingState = b_var
+		if b.owner != pid or b.under or not data.building_def(b.type_id).has("sells"):
+			continue
+		best = maxi(best, districts[b.district].tier + 1)
+	return best
+
+
+func unlock_block_reason(pid: int, type_id: String) -> String:
+	var need: int = data.unlock_tier(type_id)
+	if need <= unlocked_tier(pid):
+		return ""
+	return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))

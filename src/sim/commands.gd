@@ -16,12 +16,14 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 			return _cmd_demolish(state, pid, cmd)
 		"toggle_building":
 			return _cmd_toggle_building(state, pid, cmd)
-		"build_basement":
-			return _cmd_build_basement(state, pid, cmd)
-		"toggle_basement":
-			return _cmd_toggle_basement(state, pid, cmd)
-		"burn_basement":
-			return _cmd_burn_basement(state, pid, cmd)
+		"dig":
+			return _cmd_dig(state, pid, cmd)
+		"build_under":
+			return _cmd_build_under(state, pid, cmd)
+		"toggle_under":
+			return _cmd_toggle_under(state, pid, cmd)
+		"burn_under":
+			return _cmd_burn_under(state, pid, cmd)
 		"set_launder":
 			return _cmd_set_launder(state, pid, cmd)
 		"bribe":
@@ -62,7 +64,10 @@ static func build_block_reason(state: WorldStateScript, pid: int, type_id: Strin
 	var def: Dictionary = state.data.building_def(type_id)
 	if def.is_empty() or not bool(def.get("buildable", true)):
 		return "это здание нельзя построить"
-	var reason: String = state.placement_block_reason(type_id, tile, rot)
+	var reason: String = state.unlock_block_reason(pid, type_id)
+	if reason != "":
+		return reason
+	reason = state.placement_block_reason(type_id, tile, rot)
 	if reason != "":
 		return reason
 	if state.players[pid].money < build_cost(state, type_id, tile, pid):
@@ -140,19 +145,66 @@ static func _cmd_buy_truck(state: WorldStateScript, pid: int) -> Dictionary:
 	return {"ok": true, "truck_id": t.id}
 
 
-# ---------------------------------------------------------------- the underworld
+# ---------------------------------------------------------------- the underground
 
-static func basement_block_reason(state: WorldStateScript, pid: int, host: WorldStateScript.BuildingState, type_id: String) -> String:
-	if host == null or host.owner != pid or host.is_basement():
-		return "здесь нет вашего здания"
+# Dirty money pays first (nobody asks for receipts), then clean. False if both together fall short.
+static func _pay_dirty_first(state: WorldStateScript, pid: int, cost: int) -> bool:
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	if p.money + p.dirty < cost:
+		return false
+	var from_dirty: int = mini(cost, p.dirty)
+	p.dirty -= from_dirty
+	p.money -= cost - from_dirty
+	state.add_stat(pid, "construction", float(cost - from_dirty))
+	return true
+
+
+# Dig one tile, or a straight line / rectangle up to (x2, y2): tiles are dug in reach order, each
+# must touch your tunnels or lie under your own building.
+static func _cmd_dig(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var a: Vector2i = _tile_arg(cmd)
+	var b: Vector2i = Vector2i(_int_arg(cmd, "x2", a.x), _int_arg(cmd, "y2", a.y))
+	var lo: Vector2i = Vector2i(mini(a.x, b.x), mini(a.y, b.y))
+	var hi: Vector2i = Vector2i(maxi(a.x, b.x), maxi(a.y, b.y))
+	var cap: int = state.data.bal_i("dig_max_per_command")
+	if (hi.x - lo.x + 1) * (hi.y - lo.y + 1) > cap:
+		return _no("за раз можно вырыть не больше %d клеток" % cap)
+	var todo: Array[Vector2i] = []
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			if state.dug_by(Vector2i(x, y)) != pid:
+				todo.append(Vector2i(x, y))
+	var cost: int = state.data.bal_i("dig_cost_per_tile")
+	var dug: int = 0
+	var last_reason: String = "нечего копать"
+	var progress: bool = true
+	while progress and not todo.is_empty():
+		progress = false
+		for i in range(todo.size() - 1, -1, -1):
+			var reason: String = state.dig_block_reason(pid, todo[i])
+			if reason != "":
+				last_reason = reason
+				continue
+			if not _pay_dirty_first(state, pid, cost):
+				return {"ok": dug > 0, "dug": dug, "reason": "не хватает денег"}
+			state.dig(pid, todo[i])
+			todo.remove_at(i)
+			dug += 1
+			progress = true
+	if dug == 0:
+		return _no(last_reason)
+	return {"ok": true, "dug": dug}
+
+
+static func under_build_reason(state: WorldStateScript, pid: int, type_id: String, tile: Vector2i, rot: int) -> String:
 	if not state.data.is_basement(type_id):
-		return "это не подвал"
-	if not (state.data.building_def(type_id).get("hosts", []) as Array).has(host.type_id):
-		return "под этим зданием такое не спрятать"
-	if host.basement_id >= 0:
-		return "подвал уже занят"
-	if state.is_sealed(host):
-		return "здание опечатано полицией"
+		return "это строится не под землёй"
+	var reason: String = state.unlock_block_reason(pid, type_id)
+	if reason != "":
+		return reason
+	reason = state.under_block_reason(pid, type_id, tile, rot)
+	if reason != "":
+		return reason
 	var p: WorldStateScript.PlayerState = state.players[pid]
 	if p.money + p.dirty < basement_cost(state, type_id):
 		return "не хватает денег"
@@ -163,41 +215,38 @@ static func basement_cost(state: WorldStateScript, type_id: String) -> int:
 	return roundi(float(state.data.building_def(type_id).get("cost", 0)))
 
 
-# Cash for the cellar: dirty money first (nobody asks for receipts), then clean.
-static func _cmd_build_basement(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
-	var host: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
-	var type_id: String = _str_arg(cmd, "basement_id")
-	var reason: String = basement_block_reason(state, pid, host, type_id)
+static func _cmd_build_under(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var type_id: String = _str_arg(cmd, "building_id")
+	var tile: Vector2i = _tile_arg(cmd)
+	var rot: int = clampi(_int_arg(cmd, "rot", 0), 0, 3)
+	var reason: String = under_build_reason(state, pid, type_id, tile, rot)
 	if reason != "":
 		return _no(reason)
-	var cost: int = basement_cost(state, type_id)
-	var p: WorldStateScript.PlayerState = state.players[pid]
-	var from_dirty: int = mini(cost, p.dirty)
-	p.dirty -= from_dirty
-	p.money -= cost - from_dirty
-	state.add_stat(pid, "construction", float(cost - from_dirty))
-	var b: WorldStateScript.BuildingState = state.add_basement(host, type_id)
+	_pay_dirty_first(state, pid, basement_cost(state, type_id))
+	var b: WorldStateScript.BuildingState = state.add_under(pid, type_id, tile, rot)
 	return {"ok": true, "building_id": b.id}
 
 
-static func _own_basement_at(state: WorldStateScript, pid: int, cmd: Dictionary) -> WorldStateScript.BuildingState:
-	var host: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
-	if host == null:
+static func _own_under_at(state: WorldStateScript, pid: int, cmd: Dictionary) -> WorldStateScript.BuildingState:
+	var b: WorldStateScript.BuildingState = state.under_at(_tile_arg(cmd))
+	if b == null or b.owner != pid:
 		return null
-	return state.building(host.basement_id)
+	return b
 
 
-static func _cmd_toggle_basement(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
-	var b: WorldStateScript.BuildingState = _own_basement_at(state, pid, cmd)
+static func _cmd_toggle_under(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_under_at(state, pid, cmd)
 	if b == null:
 		return _no("здесь нет вашего подвала")
+	if state.data.is_storage(b.type_id):
+		return _no("тайник нельзя остановить")
 	b.paused = not b.paused
 	return {"ok": true, "paused": b.paused}
 
 
-# Burn it before the police get in: the cellar, its stock and its crew are gone, nothing to find.
-static func _cmd_burn_basement(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
-	var b: WorldStateScript.BuildingState = _own_basement_at(state, pid, cmd)
+# Burn it before the police get in: the room, its stock and its crew are gone, nothing to find.
+static func _cmd_burn_under(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_under_at(state, pid, cmd)
 	if b == null:
 		return _no("здесь нет вашего подвала")
 	state.remove_building(b.id)
