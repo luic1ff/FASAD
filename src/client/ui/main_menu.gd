@@ -9,6 +9,8 @@ const PAPER: Color = Color("#fff1d5")
 const INK: Color = Color("#0a2023")
 const ART_PATH: String = "res://assets/ui/city_noir.png"
 const WIDTH: float = 336.0
+# Online rooms: the lobby (deploy/fasad/lobby) hands out invite codes and runs one server per room.
+const LOBBY_URL: String = "https://game.kykyrudza.com"
 
 var _net: Node
 var _art: Texture2D
@@ -40,6 +42,10 @@ var _modes: VBoxContainer
 var _solo_mode_first: Button
 var _server_mode: String = "city"
 var _server_mode_btn: Button
+var _code: LineEdit
+var _online_mode: String = "regions"
+var _online_mode_btn: Button
+var _http: HTTPRequest
 
 
 func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float) -> void:
@@ -188,6 +194,22 @@ func _build_home() -> void:
 
 func _build_network() -> void:
 	_headline(_network, "Сетевая игра")
+	_text(_network, "Онлайн: комната по коду", 17, GOLD)
+	_online_mode_btn = _action(_network, "", func() -> void:
+		_online_mode = "city" if _online_mode == "regions" else "regions"
+		_online_mode_btn.text = "Режим: " + ("Регионы" if _online_mode == "regions" else "Город"))
+	_online_mode_btn.text = "Режим: Регионы"
+	_action(_network, "Создать комнату", _create_room, true)
+	_code = LineEdit.new()
+	_code.placeholder_text = "Код приглашения, например K7QX2M"
+	_code.max_length = 6
+	_code.text_submitted.connect(func(_v: String) -> void: _join_room())
+	_network.add_child(_code)
+	_action(_network, "Войти по коду", _join_room)
+	_http = HTTPRequest.new()
+	_http.timeout = 40.0
+	add_child(_http)
+	_text(_network, "В локальной сети: по адресу", 17, GOLD)
 	var address_label: Label = _text(_network, "Адрес сервера", 16)
 	address_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_address = LineEdit.new()
@@ -209,6 +231,37 @@ func _build_network() -> void:
 	_server_mode_btn.text = "Режим сервера: Город"
 	_action(_network, "Создать сервер", _connect_to_game.bind(true))
 	_action(_network, "Назад", back)
+
+
+func _create_room() -> void:
+	set_status("Создаём комнату...")
+	_http.cancel_request()
+	var err: Error = _http.request(LOBBY_URL + "/api/rooms", ["content-type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"mode": _online_mode}))
+	if err != OK:
+		set_status("Нет связи с сервером (%d)" % err)
+		return
+	var res: Array = await _http.request_completed
+	var body: Variant = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
+	var data: Dictionary = body if body is Dictionary else {}
+	if int(res[1]) != 201 or not data.has("code"):
+		set_status(str(data.get("error", "Сервер не ответил (%d)" % int(res[1]))))
+		return
+	_enter_room(str(data["code"]))
+
+
+func _join_room() -> void:
+	var code: String = _code.text.strip_edges().to_upper()
+	if code.length() != 6:
+		set_status("Код — 6 букв и цифр.")
+		_code.grab_focus()
+		return
+	_enter_room(code)
+
+
+func _enter_room(code: String) -> void:
+	_code.text = code
+	DisplayServer.clipboard_set(code)
+	_net.call("join_url", LOBBY_URL.replace("https://", "wss://").replace("http://", "ws://") + "/play/" + code, code)
 
 
 func _connect_to_game(host: bool) -> void:
@@ -367,7 +420,8 @@ func _update_session() -> void:
 		_session.text = "Игра на паузе"
 	else:
 		var state: String = "пауза" if _net.get("is_paused") else "время идёт"
-		_session.text = "Игрок %d   ·   В сети %d   ·   %s" % [int(_net.get("local_player_id")) + 1, _humans, state]
+		var code: String = str(_net.get("room_code"))
+		_session.text = "%sИгрок %d   ·   В сети %d   ·   %s" % [("Комната %s   ·   " % code) if code != "" else "", int(_net.get("local_player_id")) + 1, _humans, state]
 
 
 func in_session() -> bool:

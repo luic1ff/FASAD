@@ -24,9 +24,12 @@ func _initialize() -> void:
 		return
 	print("room ", code)
 	var ws_base: String = _lobby.replace("https://", "wss://").replace("http://", "ws://")
-	var a: Node = NetServiceScript.new()
-	a.name = "NetA"
-	root.add_child(a)
+	# RPCs travel by node path: each client must be "NetService" under its own multiplayer root.
+	var a: Node = root.get_node_or_null("NetService")
+	if a == null:
+		a = NetServiceScript.new()
+		a.name = "NetService"
+		root.add_child(a)
 	var snaps_a: Array = []
 	a.connect("snapshot_received", func(s: Dictionary) -> void: snaps_a.append(s))
 	a.call("join_url", "%s/play/%s" % [ws_base, code], code)
@@ -48,9 +51,13 @@ func _initialize() -> void:
 	if not await _wait(founded, 15.0):
 		_fail("town was not founded over the network")
 		return
+	var second: Node = Node.new()
+	second.name = "Second"
+	root.add_child(second)
+	set_multiplayer(MultiplayerAPI.create_default_interface(), second.get_path())
 	var b: Node = NetServiceScript.new()
-	b.name = "NetB"
-	root.add_child(b)
+	b.name = "NetService"
+	second.add_child(b)
 	var snaps_b: Array = []
 	b.connect("snapshot_received", func(s: Dictionary) -> void: snaps_b.append(s))
 	b.call("join_url", "%s/play/%s" % [ws_base, code], code)

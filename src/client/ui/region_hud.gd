@@ -150,6 +150,7 @@ var _region_box: VBoxContainer
 var _region_key: String = ""
 var _speed_box: HBoxContainer
 var _clock: Label
+var _room_btn: Button
 var _sun_btn: Button
 var _speed_btns: Dictionary = {}
 var _tabs_row: HBoxContainer
@@ -390,6 +391,11 @@ func _build_top() -> void:
 	var rrow: HBoxContainer = HBoxContainer.new()
 	rrow.add_theme_constant_override("separation", 6)
 	right.add_child(rrow)
+	_room_btn = _button("", func() -> void:
+		DisplayServer.clipboard_set(str(_net.get("room_code")))
+		show_toast("Код комнаты скопирован: " + str(_net.get("room_code"))), 14)
+	_room_btn.tooltip_text = "Код приглашения: друзья вводят его в «Сетевая игра → Войти по коду». Клик — скопировать."
+	rrow.add_child(_room_btn)
 	_clock = _label("08:00", 18, TEXT)
 	rrow.add_child(_clock)
 	_sun_btn = _button("", _toggle_sun, 14)
@@ -1500,6 +1506,9 @@ func _refresh() -> void:
 	_region_lbl.text = str(names[region]).to_upper() if region >= 0 and region < names.size() else "—"
 	_refresh_top(me, snap, region)
 	_refresh_region_box(region)
+	var code: String = str(_net.get("room_code")) if _net != null else ""
+	_room_btn.visible = code != ""
+	_room_btn.text = "Код  " + code
 	var hour: float = float(snap.get("hour", 8.0))
 	_clock.text = "%02d:%02d" % [floori(hour), floori(fmod(hour, 1.0) * 60.0)]
 	_clock.tooltip_text = "Время в мире · день %d" % int(snap.get("day", 1))
