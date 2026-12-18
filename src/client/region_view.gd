@@ -15,6 +15,8 @@ const KitScript = preload("res://src/client/kit.gd")
 const Regions = preload("res://src/sim/regions.gd")
 const UndergroundScript = preload("res://src/client/underground_view.gd")
 const WATER_SHADER: Shader = preload("res://src/client/shaders/water.gdshader")
+const GROUND_SHADER: Shader = preload("res://src/client/shaders/ground.gdshader")
+const FloraScript = preload("res://src/client/flora.gd")
 
 const TILE: float = 2.0
 const WATER_Y: float = -0.35
@@ -47,6 +49,7 @@ var hover_rot: int = 0
 var halls: Array = [] # Regions hall entries from the snapshot
 
 var _kit: KitScript = null
+var _flora: FloraScript = FloraScript.new()
 var _net: Node = null
 var _camera_rig: Node3D = null
 var _ui_blocked: bool = true
@@ -191,15 +194,30 @@ func _build_ground(parent: Node3D) -> void:
 	var tex: ImageTexture = ImageTexture.create_from_image(img)
 	ground_image = img
 	ground_texture = tex
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	var mat: StandardMaterial3D = StandardMaterial3D.new() # kept for the bank skirt below
 	mat.albedo_texture = tex
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	mat.alpha_scissor_threshold = 0.5
 	mat.roughness = 1.0
+	# The land itself: soft tile colours with grass grain (shaders/ground.gdshader).
+	var gmat: ShaderMaterial = ShaderMaterial.new()
+	gmat.shader = GROUND_SHADER
+	gmat.set_shader_parameter("tiles", tex)
+	gmat.set_shader_parameter("tiles_sharp", tex)
+	var gnoise: FastNoiseLite = FastNoiseLite.new()
+	gnoise.seed = 1923
+	gnoise.frequency = 0.03
+	gnoise.fractal_octaves = 4
+	var gtex: NoiseTexture2D = NoiseTexture2D.new()
+	gtex.width = 512
+	gtex.height = 512
+	gtex.seamless = true
+	gtex.noise = gnoise
+	gmat.set_shader_parameter("noise", gtex)
 	var plane: PlaneMesh = PlaneMesh.new()
 	plane.size = Vector2(float(map.width), float(map.height)) * TILE
-	plane.material = mat
+	plane.material = gmat
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = plane
 	mi.position = Vector3(0, -0.02, 0)
@@ -255,36 +273,75 @@ func _build_trees() -> void:
 			_rebuild_tree_chunk(Vector2i(cx, cy))
 
 
+# Flora of one chunk: mixed woods (pines, broadleaf, a few autumn crowns, undergrowth) on forest tiles;
+# grass tufts, flower patches, bushes and the odd lone tree on open land. Grass and flowers fade out
+# with distance (visibility range) so the whole map stays cheap.
+const FLORA_KINDS: Dictionary = { # kind -> [grass_like, view range (0 = always)]
+	"pine": [false, 0.0], "pine_tall": [false, 0.0], "broadleaf": [false, 0.0], "broadleaf_round": [false, 0.0],
+	"bush": [false, 160.0], "flowers": [true, 80.0], "grass": [true, 80.0],
+}
+
+
 func _rebuild_tree_chunk(c: Vector2i) -> void:
 	for mmi in _tree_chunks.get(c, []):
 		(mmi as Node).queue_free()
 	var cfg: Dictionary = _cfg()
-	var models: Array = cfg.get("tree_models", ["suburban/tree-large"])
 	var chance: float = float(cfg.get("tree_chance", 0.85))
-	var sc: Array = cfg.get("tree_scale", [1.6, 2.6])
-	var by_model: Dictionary = {}
+	var xfs: Dictionary = {}
+	var tints: Dictionary = {}
+	for k in FLORA_KINDS.keys():
+		xfs[k] = [] as Array[Transform3D]
+		tints[k] = [] as Array[Color]
 	for y in range(c.y * CHUNK, mini(map.height, (c.y + 1) * CHUNK)):
 		for x in range(c.x * CHUNK, mini(map.width, (c.x + 1) * CHUNK)):
 			var t: Vector2i = Vector2i(x, y)
-			if not map.forest_at(t) or _tree_hidden.has(t) or map.is_road(t):
+			if _tree_hidden.has(t) or map.is_road(t) or not map.is_land(t) or map.is_mountain(t):
 				continue
 			var h: int = absi((x * 92837111) ^ (y * 689287499))
-			if float(h % 1000) / 1000.0 > chance:
+			var r1: float = float(h % 1000) / 1000.0
+			var r2: float = float((h >> 10) % 1000) / 1000.0
+			var r3: float = float((h >> 20) % 1000) / 1000.0
+			var centre: Vector3 = tile_to_world(Vector2(t))
+			var off: Vector3 = Vector3(r2 - 0.5, 0, r3 - 0.5) * TILE * 0.6
+			if map.forest_at(t):
+				if r1 <= chance:
+					var kind: String = "pine" if r2 < 0.38 else ("pine_tall" if r2 < 0.55 else ("broadleaf" if r2 < 0.82 else "broadleaf_round"))
+					var tint: Color = Color(lerpf(0.88, 1.08, r3), lerpf(0.9, 1.08, r1), lerpf(0.85, 1.0, r2))
+					if kind.begins_with("broadleaf") and r3 > 0.9: # a few crowns already turning
+						tint = Color(1.7, 1.0, 0.45) if r1 > 0.5 else Color(1.45, 1.2, 0.5)
+					_flora_put(xfs, tints, kind, centre + off, r1 * 360.0, lerpf(1.0, 1.55, r3), tint)
+				if r3 < 0.35:
+					_flora_put(xfs, tints, "bush", centre - off * 0.8, r2 * 360.0, lerpf(0.9, 1.4, r1), Color(1, 1, 1))
+				if r2 > 0.4:
+					_flora_put(xfs, tints, "grass", centre + Vector3(off.z, 0, -off.x), r3 * 360.0, 1.3, Color(0.85, 0.9, 0.85))
 				continue
-			var model: String = str(models[h % models.size()])
-			var s: float = lerpf(float(sc[0]), float(sc[1]), float((h >> 10) % 100) / 100.0)
-			var off: Vector3 = Vector3(float((h >> 4) % 100) / 100.0 - 0.5, 0, float((h >> 12) % 100) / 100.0 - 0.5) * TILE * 0.6
-			var xf: Transform3D = _kit.placed_xform(model, tile_to_world(Vector2(t)) + off, float(h % 360), s)
-			if not by_model.has(model):
-				by_model[model] = [] as Array[Transform3D]
-			(by_model[model] as Array[Transform3D]).append(xf)
+			if map.deposit_at(t) != "":
+				continue
+			if r1 < 0.6:
+				_flora_put(xfs, tints, "grass", centre + off, r2 * 360.0, lerpf(1.1, 1.7, r3), Color(lerpf(0.9, 1.12, r3), lerpf(0.95, 1.08, r2), 0.9))
+			if r1 > 0.82:
+				_flora_put(xfs, tints, "grass", centre - off, r3 * 360.0, lerpf(1.0, 1.5, r2), Color(1.05, 1.0, 0.85))
+			if r2 > 0.965:
+				_flora_put(xfs, tints, "flowers", centre + Vector3(off.z, 0, off.x), r1 * 360.0, lerpf(1.2, 1.8, r3), Color(1, 1, 1))
+			elif r2 < 0.025:
+				_flora_put(xfs, tints, "bush", centre + off, r1 * 360.0, lerpf(1.0, 1.5, r3), Color(1, 1, 1))
+			elif r3 > 0.988:
+				_flora_put(xfs, tints, "broadleaf_round" if r1 > 0.5 else "pine", centre + off, r2 * 360.0, lerpf(1.0, 1.4, r1), Color(1, 1, 1))
 	var list: Array = []
-	for model in by_model.keys():
-		var before: int = get_child_count()
-		_kit.add_multimesh(self, str(model), by_model[model])
-		for i in range(before, get_child_count()):
-			list.append(get_child(i))
+	for k2 in FLORA_KINDS.keys():
+		var arr: Array[Transform3D] = xfs[k2]
+		if arr.is_empty():
+			continue
+		var spec: Array = FLORA_KINDS[k2]
+		var mmi2: MultiMeshInstance3D = _flora.instance(str(k2), arr, tints[k2], bool(spec[0]), float(spec[1]))
+		add_child(mmi2)
+		list.append(mmi2)
 	_tree_chunks[c] = list
+
+
+func _flora_put(xfs: Dictionary, tints: Dictionary, kind: String, pos: Vector3, yaw_deg: float, s: float, tint: Color) -> void:
+	(xfs[kind] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_deg)).scaled(Vector3.ONE * s), pos))
+	(tints[kind] as Array[Color]).append(tint)
 
 
 func _hide_trees_under(rect: Rect2i) -> void:
@@ -292,7 +349,7 @@ func _hide_trees_under(rect: Rect2i) -> void:
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			var t: Vector2i = Vector2i(x, y)
-			if map.forest_at(t) and not _tree_hidden.has(t):
+			if not _tree_hidden.has(t): # trees, bushes and grass all give way to the building
 				_tree_hidden[t] = true
 				dirty[Vector2i(x / CHUNK, y / CHUNK)] = true
 	for c in dirty.keys():
@@ -822,7 +879,7 @@ func _rebuild_roads() -> void:
 	for v in list:
 		var idx: int = v >> 3
 		var t: Vector2i = Vector2i(idx % map.width, idx / map.width)
-		if map.forest_at(t) and not _tree_hidden.has(t):
+		if not _tree_hidden.has(t): # roads clear flora of every kind
 			_tree_hidden[t] = true
 			dirty[Vector2i(t.x / CHUNK, t.y / CHUNK)] = true
 		var mask: int = 0

@@ -490,9 +490,11 @@ static func _cmd_set_trade(state: WorldStateScript, pid: int, cmd: Dictionary) -
 	if not state.market.has(good):
 		return _no("торговец это не покупает")
 	var keep: int = _int_arg(cmd, "keep", -1)
-	if keep < 0:
-		b.trade.erase(good)
-	else:
+	b.trade.erase(good)
+	b.trade_buy.erase(good)
+	if keep >= 0 and _int_arg(cmd, "buy", 0) == 1: # buy until your storehouses here hold `keep`
+		b.trade_buy[good] = mini(keep, 9999)
+	elif keep >= 0: # sell what lies above `keep`
 		b.trade[good] = mini(keep, 9999)
 	return {"ok": true}
 

@@ -5,7 +5,7 @@ extends RefCounted
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 
-const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes", "trade"]
+const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes", "trade", "imports"]
 const STAT_WINDOW_SEC: int = 60
 
 # Investigation stages (per player per district).
@@ -89,6 +89,7 @@ class BuildingState:
 	var blueprint: bool = false
 	# «Регионы» MVP: a trade post's orders (good -> units to keep in your storehouses); a store's fractional sales.
 	var trade: Dictionary = {}
+	var trade_buy: Dictionary = {} # trade post: good -> keep your storehouses in this region topped up to this
 	var store_acc: float = 0.0
 
 	func stock_of(good: String) -> int:

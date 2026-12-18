@@ -14,6 +14,11 @@ const DARK_WOOD: Color = Color(0.25, 0.15, 0.08)
 const COPPER: Color = Color(0.85, 0.48, 0.25)
 const IRON: Color = Color(0.22, 0.22, 0.24)
 const PURPLE: Color = Color(0.72, 0.42, 1.0)
+const ROCK: Color = Color(0.2, 0.14, 0.1) # dark earth in cutaway: brick cellars glow out of it
+const ROAD_ROCK: Color = Color(0.29, 0.22, 0.17) # the streets above, as a faint map
+const TUNNEL_FLOOR: Color = Color(0.12, 0.08, 0.06) # under the planks
+const WALL_H: float = 1.3
+const MAX_TUNNEL_LIGHTS: int = 40
 
 var view: Node3D = null # CityView: coordinates, data, map
 var tile: float = 2.0
@@ -47,12 +52,16 @@ func setup(city_view: Node3D) -> void:
 	rock_mat.vertex_color_use_as_albedo = true
 	rock_mat.roughness = 1.0
 	var noise: FastNoiseLite = FastNoiseLite.new()
-	noise.frequency = 0.08
+	noise.frequency = 0.06
 	var tex: NoiseTexture2D = NoiseTexture2D.new()
 	tex.noise = noise
 	tex.seamless = true
 	tex.width = 128
 	tex.height = 128
+	var soft: Gradient = Gradient.new() # a faint grain, not mud: the rock reads as a clean cutaway
+	soft.set_color(0, Color(0.86, 0.86, 0.86))
+	soft.set_color(1, Color(1.0, 1.0, 1.0))
+	tex.color_ramp = soft
 	rock_mat.albedo_texture = tex
 	rock_mat.uv1_triplanar = true
 	rock_mat.uv1_world_triplanar = true
@@ -77,38 +86,74 @@ func setup(city_view: Node3D) -> void:
 		_rock_index[tiles[i]] = i
 		_rock_xf.append(xf)
 		_rock.set_instance_transform(i, xf)
-		var v: float = rng.randf_range(0.85, 1.1)
+		var v: float = rng.randf_range(0.94, 1.04)
 		var road: bool = map.is_road(tiles[i]) # streets show on the rock: the city above as a map
-		var c: Color = Color(0.62, 0.5, 0.38) if road else Color(0.46, 0.32, 0.2)
-		_rock.set_instance_color(i, c * v)
+		_rock.set_instance_color(i, (ROAD_ROCK if road else ROCK) * v)
 	_add_mmi(_rock, true)
 	# Floor of the tunnels: packed earth and planks.
 	var size: Vector2 = Vector2(float(map.width) * tile, float(map.height) * tile)
 	var sea_origin: Vector3 = _world(Vector2i(map.width / 2, map.height / 2)) + Vector3(-tile * 0.5, FLOOR_Y, -tile * 0.5)
 	# Under the sea there is only black water.
 	var sea_mat: StandardMaterial3D = StandardMaterial3D.new()
-	sea_mat.albedo_color = Color(0.02, 0.04, 0.07)
-	sea_mat.metallic = 0.6
-	sea_mat.roughness = 0.2
+	sea_mat.albedo_color = Color(0.04, 0.07, 0.09) # under rivers and lakes: deep still water
+	sea_mat.metallic = 0.3
+	sea_mat.roughness = 0.12
 	var sea: MeshInstance3D = MeshInstance3D.new()
 	var sea_plane: PlaneMesh = PlaneMesh.new()
 	sea_plane.size = size * 3.0
 	sea_plane.material = sea_mat
 	sea.mesh = sea_plane
-	sea.position = sea_origin
+	sea.position = sea_origin + Vector3(0, -0.02, 0) # below the tunnel floors: the plane spans the whole map
 	sea.layers = LAYER
 	add_child(sea)
 	# A lantern-like key light for the whole layer (the moon does not reach down here).
 	_lantern = DirectionalLight3D.new()
-	_lantern.light_color = Color(1.0, 0.82, 0.6)
-	_lantern.light_energy = 0.55
+	_lantern.light_color = Color(1.0, 0.86, 0.7) # soft fill: the warm pools come from the lamps
+	_lantern.light_energy = 0.12
 	_lantern.rotation_degrees = Vector3(-62, 35, 0)
 	_lantern.light_cull_mask = LAYER
+	_lantern.layers = LAYER # a light is culled by the camera mask too
 	_lantern.shadow_enabled = false
 	add_child(_lantern)
 	_outlines = Node3D.new()
 	add_child(_outlines)
 	_build_cursors()
+	_build_smoke(size)
+
+
+# Low smoke creeping along the tunnel floors: the city's mist shader, tinted by lamplight. The sheets
+# span the whole map below the earth top, so the earth hides them and they show only in the cellars.
+func _build_smoke(size: Vector2) -> void:
+	var heights: Array[float] = [0.25, 0.7]
+	for i in range(heights.size()):
+		var mat: ShaderMaterial = ShaderMaterial.new()
+		mat.shader = preload("res://src/client/shaders/mist.gdshader")
+		for k in range(2):
+			var noise: FastNoiseLite = FastNoiseLite.new()
+			noise.seed = 1929 + i * 10 + k
+			noise.frequency = 0.02 + 0.015 * float(k)
+			noise.fractal_octaves = 4
+			var tex: NoiseTexture2D = NoiseTexture2D.new()
+			tex.width = 256
+			tex.height = 256
+			tex.seamless = true
+			tex.noise = noise
+			mat.set_shader_parameter("noise_a" if k == 0 else "noise_b", tex)
+		mat.set_shader_parameter("color", Color(0.5, 0.38, 0.3))
+		mat.set_shader_parameter("density", 0.16 - 0.05 * float(i))
+		mat.set_shader_parameter("scale", 0.05 * (1.0 + 0.4 * float(i)))
+		mat.set_shader_parameter("patchiness", 0.5 + 0.05 * float(i))
+		mat.set_shader_parameter("wind", Vector2(0.006, 0.004) * (1.0 + 0.5 * float(i)))
+		mat.set_shader_parameter("fade_distance", 0.5)
+		var plane: PlaneMesh = PlaneMesh.new()
+		plane.size = size * 1.2
+		plane.material = mat
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = plane
+		mi.layers = LAYER
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = _world(Vector2i(view.get("map").get("width") / 2, view.get("map").get("height") / 2)) + Vector3(0, FLOOR_Y + heights[i], 0)
+		add_child(mi)
 
 
 func _world(t: Vector2i) -> Vector3:
@@ -182,6 +227,7 @@ func _lamp(parent: Node3D, pos: Vector3, c: Color, energy: float, reach: float) 
 	l.light_energy = energy
 	l.omni_range = reach
 	l.light_cull_mask = LAYER
+	l.layers = LAYER # a light is culled by the camera mask too
 	l.position = pos
 	parent.add_child(l)
 	_sphere(parent, 0.06, pos, c.lightened(0.3)).material_override = _mat(c.lightened(0.3), 6.0)
@@ -207,20 +253,21 @@ func _rebuild_dug(list: Array) -> void:
 	for t_var in dug.keys():
 		if not fresh.has(t_var) and _rock_index.has(t_var):
 			_rock.set_instance_transform(int(_rock_index[t_var]), _rock_xf[int(_rock_index[t_var])])
-			_rock.set_instance_color(int(_rock_index[t_var]), _rock_cols.get(t_var, Color(0.46, 0.32, 0.2)))
+			_rock.set_instance_color(int(_rock_index[t_var]), _rock_cols.get(t_var, ROCK))
 	for t_var2 in fresh.keys():
 		if _rock_index.has(t_var2):
 			var xf: Transform3D = _rock_xf[int(_rock_index[t_var2])]
 			var i2: int = int(_rock_index[t_var2])
 			if not dug.has(t_var2):
 				_rock_cols[t_var2] = _rock.get_instance_color(i2)
-			# A dug tile keeps a thin slab of its rock as the tunnel floor: packed earth and planks.
+			# A dug tile keeps a thin dark slab under the planks of _rebuild_shell.
 			var t2: Vector2i = t_var2
 			var floor_h: float = 0.06
 			_rock.set_instance_transform(i2, Transform3D(Basis().scaled(Vector3(1.0, floor_h / ROCK_H, 1.0)), Vector3(xf.origin.x, FLOOR_Y + floor_h * 0.5 + 0.02, xf.origin.z)))
-			_rock.set_instance_color(i2, Color(0.78, 0.6, 0.4) * (0.9 + 0.1 * float((t2.x * 7 + t2.y * 3) % 3)))
+			_rock.set_instance_color(i2, TUNNEL_FLOOR * (0.93 + 0.05 * float((t2.x * 7 + t2.y * 3) % 3)))
 	dug = fresh
 	_rebuild_timber()
+	_rebuild_shell()
 	# Bulbs along the tunnels: a warm dot every other tile.
 	if _bulbs != null:
 		_bulbs.queue_free()
@@ -228,13 +275,13 @@ func _rebuild_dug(list: Array) -> void:
 	var xforms: Array[Transform3D] = []
 	for t_var3 in dug.keys():
 		var t: Vector2i = t_var3
-		if (t.x + t.y) % 2 == 0:
-			xforms.append(Transform3D(Basis.IDENTITY, _world(t) + Vector3(0, FLOOR_Y + 1.1, 0)))
+		if false: # tunnel lamps now hang on the brick walls (_rebuild_shell)
+			xforms.append(Transform3D(Basis.IDENTITY, _world(t) + Vector3(0, FLOOR_Y + 0.9, 0)))
 	if not xforms.is_empty():
 		var bulb: SphereMesh = SphereMesh.new()
-		bulb.radius = 0.07
-		bulb.height = 0.14
-		bulb.material = _mat(Color(1.0, 0.78, 0.45), 5.0)
+		bulb.radius = 0.09
+		bulb.height = 0.18
+		bulb.material = _mat(Color(1.0, 0.72, 0.38), 8.0)
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = bulb
@@ -242,6 +289,92 @@ func _rebuild_dug(list: Array) -> void:
 		for i in range(xforms.size()):
 			mm.set_instance_transform(i, xforms[i])
 		_bulbs = _add_mmi(mm, false)
+
+
+# Brick-lined cellars: a wall on every edge where a tunnel meets earth, plank floors, warm lamps.
+var _shell: Node3D = null
+var _brick_mat: StandardMaterial3D = null
+var _plank_mat: StandardMaterial3D = null
+
+
+func _world_mat(path: String, scale: float, tint: Color) -> StandardMaterial3D:
+	var m: StandardMaterial3D = (load(path) as StandardMaterial3D).duplicate()
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE * scale
+	m.albedo_color = tint
+	return m
+
+
+func _rebuild_shell() -> void:
+	if _shell != null:
+		_shell.queue_free()
+	_shell = Node3D.new()
+	add_child(_shell)
+	if dug.is_empty():
+		return
+	if _brick_mat == null:
+		_brick_mat = _world_mat("res://assets/period/brick.tres", 0.55, Color(0.72, 0.42, 0.3))
+		_plank_mat = _world_mat("res://assets/period/wood.tres", 0.45, Color(0.62, 0.44, 0.28))
+	var walls: Array[Transform3D] = []
+	var caps: Array[Transform3D] = []
+	var floors: Array[Transform3D] = []
+	var lamps: Array[Vector3] = []
+	var dirs: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var th: float = 0.18
+	for value in dug.keys():
+		var t: Vector2i = value
+		var p: Vector3 = _world(t) + Vector3(0, FLOOR_Y, 0)
+		floors.append(Transform3D(Basis().scaled(Vector3(tile, 0.08, tile)), p + Vector3(0, 0.06, 0)))
+		for d in dirs:
+			if dug.has(t + d):
+				continue
+			var off: Vector3 = Vector3(float(d.x), 0, float(d.y)) * (tile * 0.5 - th * 0.5)
+			var size: Vector3 = Vector3(th, WALL_H, tile) if d.x != 0 else Vector3(tile, WALL_H, th)
+			walls.append(Transform3D(Basis().scaled(size), p + off + Vector3(0, WALL_H * 0.5, 0)))
+			var cap: Vector3 = Vector3(th + 0.06, 0.07, tile) if d.x != 0 else Vector3(tile, 0.07, th + 0.06)
+			caps.append(Transform3D(Basis().scaled(cap), p + off + Vector3(0, WALL_H + 0.035, 0)))
+			# A lantern on every fourth wall tile, facing into the tunnel.
+			if (t.x * 3 + t.y * 5) % 4 == 0:
+				lamps.append(p + off - Vector3(float(d.x), 0, float(d.y)) * 0.16 + Vector3(0, 0.95, 0))
+	_shell.add_child(_mm_of(walls, _brick_mat, true))
+	_shell.add_child(_mm_of(caps, _mat(Color(0.3, 0.22, 0.17)), false))
+	_shell.add_child(_mm_of(floors, _plank_mat, false))
+	if not lamps.is_empty():
+		var glow: Array[Transform3D] = []
+		for lp in lamps:
+			glow.append(Transform3D(Basis().scaled(Vector3(0.12, 0.16, 0.12)), lp))
+		_shell.add_child(_mm_of(glow, _mat(Color(1.0, 0.7, 0.35), 6.0), false))
+		# Real light from some of them: warm pools on the planks (capped for speed).
+		var step: int = maxi(1, ceili(float(lamps.size()) / float(MAX_TUNNEL_LIGHTS)))
+		for i in range(0, lamps.size(), step):
+			var l: OmniLight3D = OmniLight3D.new()
+			l.light_color = Color(1.0, 0.68, 0.38)
+			l.light_energy = 1.3
+			l.omni_range = tile * 2.6
+			l.omni_attenuation = 1.2
+			l.light_volumetric_fog_energy = 2.0
+			l.light_cull_mask = LAYER
+			l.layers = LAYER # a light is culled by the camera mask too
+			l.position = lamps[i]
+			_shell.add_child(l)
+
+
+func _mm_of(xforms: Array[Transform3D], mat: Material, shadows: bool) -> MultiMeshInstance3D:
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = Vector3.ONE
+	mesh.material = mat
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.layers = LAYER
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 func _rebuild_timber() -> void:
@@ -361,10 +494,41 @@ func _build_room(e: Dictionary) -> Node3D:
 	var root: Node3D = make_props(str(e["type"]), r.size)
 	root.position = Vector3(c.x, FLOOR_Y, c.z)
 	add_child(root)
+	_lamp(root, Vector3(0, 1.1, 0), Color(1.0, 0.72, 0.42), 2.4, tile * float(maxi(r.size.x, r.size.y)) * 1.6)
+	var data: Object = view.get("data")
+	if int((data.call("building_def", str(e["type"])) as Dictionary).get("workers", 0)) > 0:
+		_person(root, Vector3(tile * 0.3, 0.09, tile * 0.28), Color(0.22, 0.2, 0.22))
+		_person(root, Vector3(-tile * 0.32, 0.09, -tile * 0.05), Color(0.35, 0.26, 0.18))
 	var l: Label3D = _label(30, Vector3(0, 1.9, 0))
 	l.name = "Label"
 	root.add_child(l)
 	return root
+
+
+# A small figure: coat, shirt collar and a flat cap — enough to read "people work here".
+func _person(parent: Node3D, pos: Vector3, coat: Color) -> void:
+	var body: CapsuleMesh = CapsuleMesh.new()
+	body.radius = 0.11
+	body.height = 0.52
+	_part(parent, body, pos + Vector3(0, 0.26, 0), _mat(coat))
+	_sphere(parent, 0.085, pos + Vector3(0, 0.6, 0), Color(0.86, 0.66, 0.5))
+	_cyl(parent, 0.1, 0.035, pos + Vector3(0, 0.66, 0), Color(0.18, 0.16, 0.15))
+
+
+# Festoon of warm bulbs on a wire across a room.
+func _string_lights(parent: Node3D, from: Vector3, to: Vector3, n: int) -> void:
+	for i in range(n):
+		var f: float = float(i) / float(n - 1)
+		var sag: float = sin(f * PI) * 0.18
+		_sphere(parent, 0.045, from.lerp(to, f) - Vector3(0, sag, 0), Color(1.0, 0.82, 0.5)).material_override = _mat(Color(1.0, 0.8, 0.5), 7.0)
+
+
+func _barrel(parent: Node3D, pos: Vector3, lying: bool) -> void:
+	var rot: Vector3 = Vector3(deg_to_rad(90), 0, 0) if lying else Vector3.ZERO
+	_cyl(parent, 0.22, 0.5, pos, WOOD, 0.0, rot)
+	var hoop: Vector3 = Vector3(0, 0, 0.16) if lying else Vector3(0, 0.12, 0)
+	_cyl(parent, 0.225, 0.04, pos + hoop, IRON, 0.6, rot)
+	_cyl(parent, 0.225, 0.04, pos - hoop + (Vector3.ZERO if lying else Vector3(0, 0.26, 0)), IRON, 0.6, rot)
 
 
 # The room's furniture for a footprint of `size` tiles, centred on the root (also used for HUD icons).
@@ -383,6 +547,8 @@ func make_props(type_id: String, size: Vector2i) -> Node3D:
 			_cyl(root, 0.57, 0.06, Vector3(0, 0.7, 0), IRON, 0.6)
 			_cyl(root, 0.5, 0.02, Vector3(0, 0.88, 0), Color(0.75, 0.62, 0.35))
 			_box(root, Vector3(0.3, 0.3, 0.3), Vector3(0.6, 0.03, 0.55), DARK_WOOD)
+			_box(root, Vector3(0.35, 0.22, 0.25), Vector3(-0.6, 0.03, 0.55), Color(0.78, 0.7, 0.5)) # sacks of corn
+			_barrel(root, Vector3(0.65, 0.03, -0.5), false)
 		"still":
 			_box(root, Vector3(0.6, 0.35, 0.6), Vector3(0, 0.03, 0), Color(0.3, 0.28, 0.27))
 			_box(root, Vector3(0.3, 0.12, 0.05), Vector3(0, 0.08, 0.31), Color(1.0, 0.45, 0.15), 5.0)
@@ -422,6 +588,14 @@ func make_props(type_id: String, size: Vector2i) -> Node3D:
 				_cyl(root, 0.09, 0.35, Vector3(-0.5 + 0.25 * float(i2), 0.03, -0.25), Color(0.5, 0.1, 0.1))
 			_cyl(root, 0.25, 0.45, Vector3(0.35, 0.03, 0.45), DARK_WOOD)
 			_cyl(root, 0.25, 0.45, Vector3(-0.4, 0.03, 0.5), DARK_WOOD)
+			if size.x * size.y > 1: # wider bar: more tables and a red rug
+				var ax3: Vector3 = Vector3(1, 0, 0) if long_x else Vector3(0, 0, 1)
+				_box(root, Vector3(1.4, 0.02, 1.0) if long_x else Vector3(1.0, 0.02, 1.4), ax3 * 1.0 + Vector3(0, 0.04, 0.2), Color(0.45, 0.1, 0.1))
+				_cyl(root, 0.25, 0.45, ax3 * 1.2 + Vector3(0, 0.03, 0.3), DARK_WOOD)
+				_cyl(root, 0.25, 0.45, ax3 * 0.7 + Vector3(0, 0.03, -0.2), DARK_WOOD)
+				_person(root, ax3 * 1.2 + Vector3(0.3, 0.03, 0.55), Color(0.15, 0.15, 0.2))
+			_person(root, Vector3(0.6, 0.03, 0.4), Color(0.3, 0.12, 0.14))
+			_string_lights(root, Vector3(-w * 0.45, 1.2, -d * 0.4), Vector3(w * 0.45, 1.2, d * 0.35), 9)
 			_lamp(root, Vector3(0, 1.0, 0), Color(1.0, 0.7, 0.4), 1.6, 3.0)
 		"jazz_club":
 			var ax2: Vector3 = Vector3(1, 0, 0) if long_x else Vector3(0, 0, 1)
@@ -434,9 +608,11 @@ func make_props(type_id: String, size: Vector2i) -> Node3D:
 			_lamp(root, ax2 * 0.7 + Vector3(0, 1.0, 0), Color(1.0, 0.75, 0.45), 1.2, 3.0)
 		"stash":
 			_box(root, Vector3(0.55, 0.45, 0.55), Vector3(-0.3, 0.03, -0.3), WOOD)
-			_box(root, Vector3(0.55, 0.45, 0.55), Vector3(0.35, 0.03, -0.25), WOOD.darkened(0.15))
 			_box(root, Vector3(0.5, 0.4, 0.5), Vector3(-0.25, 0.48, -0.3), WOOD.lightened(0.1))
-			_box(root, Vector3(0.5, 0.4, 0.5), Vector3(0.2, 0.03, 0.4), WOOD)
+			_barrel(root, Vector3(0.4, 0.25, -0.35), true)
+			_barrel(root, Vector3(0.4, 0.25, 0.2), true)
+			_barrel(root, Vector3(0.4, 0.66, -0.07), true)
+			_barrel(root, Vector3(-0.3, 0.03, 0.45), false)
 		_:
 			_box(root, Vector3(w * 0.6, 0.6, d * 0.6), Vector3.ZERO, PURPLE)
 	return root
@@ -496,19 +672,28 @@ func show_rect(tiles: Array[Vector2i], colors: Array[Color]) -> void:
 func make_environment() -> Environment:
 	var env: Environment = Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.035, 0.025, 0.02)
+	env.background_color = Color(0.03, 0.02, 0.015)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.62, 0.48, 0.34)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color(0.72, 0.56, 0.42)
+	env.ambient_light_energy = 0.3
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 1.1
+	env.tonemap_exposure = 1.05
 	env.glow_enabled = true
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.05
+	env.glow_intensity = 0.9
+	env.glow_bloom = 0.08
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.08, 0.05, 0.035)
-	env.fog_density = 0.012
+	env.fog_light_color = Color(0.05, 0.035, 0.025)
+	env.fog_density = 0.01
+	# Haze in the air: every lamp gets a soft halo, like the night streets above.
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.03
+	env.volumetric_fog_albedo = Color(0.9, 0.75, 0.6)
+	env.volumetric_fog_emission = Color(0.06, 0.035, 0.02)
+	env.volumetric_fog_emission_energy = 0.4
+	env.volumetric_fog_anisotropy = 0.5
+	env.volumetric_fog_length = 60.0
+	env.volumetric_fog_ambient_inject = 0.1
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.1
-	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.05
+	env.adjustment_contrast = 1.1
 	return env

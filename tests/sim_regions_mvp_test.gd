@@ -113,6 +113,20 @@ func _build_square(home: Vector2i) -> WorldStateScript.BuildingState:
 	return null
 
 
+func _build_under(pid: int, type_id: String, near: Vector2i) -> WorldStateScript.BuildingState:
+	for r in range(6):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var t: Vector2i = near + Vector2i(dx, dy)
+				for rot in range(4):
+					if Commands.under_build_reason(_state, pid, type_id, t, rot) == "":
+						var res: Dictionary = _cmd(pid, "build_under", {"building_id": type_id, "x": t.x, "y": t.y, "rot": rot})
+						if bool(res.get("ok", false)):
+							return _state.building(int(res["building_id"]))
+	_fail("no room for %s under %s: %s" % [type_id, near, Commands.under_build_reason(_state, pid, type_id, near, 0)])
+	return null
+
+
 func _events(pid: int, kind: String) -> Array:
 	var out: Array = []
 	for ev in _state.players[pid].events:
@@ -180,6 +194,29 @@ func _initialize() -> void:
 		return
 	var bar: WorldStateScript.BuildingState = _state.building(int(bar_res["building_id"]))
 	_state.refresh_networks()
+
+	# The real chain, nothing put by hand: corn from a surface farm → down the hatch → mash vat →
+	# still → speakeasy. Trucks bring the corn to the hatch, the tunnels do the rest.
+	_cmd(0, "dig", {"x": a.x - 6, "y": a.y + 1, "x2": b.x, "y2": a.y + 1})
+	_cmd(0, "dig", {"x": a.x - 6, "y": a.y, "x2": a.x, "y2": a.y})
+	var farm: WorldStateScript.BuildingState = _build(0, "corn_farm", home + Vector2i(-10, 6))
+	var vat: WorldStateScript.BuildingState = _build_under(0, "mash_vat", a + Vector2i(-6, 0))
+	var still: WorldStateScript.BuildingState = _build_under(0, "still", a + Vector2i(-3, 0))
+	if farm == null or vat == null or still == null:
+		return
+	# Every building wants hands: two more blocks of houses for the farm and the still.
+	if _build_square(home + Vector2i(4, -4)) == null or _build_square(home + Vector2i(-4, 5)) == null:
+		return
+	_state.refresh_networks()
+	var dirty_chain0: int = _state.players[0].dirty
+	var made: int = 0
+	for _m in range(8):
+		_run(60)
+		made = maxi(made, bar.stock_of("moonshine") + bar.sold_total)
+	print("CHAIN hands %d/%d | corn farm %d | vat %s %s | still %s %s | bar %d sold %d | dirty +%d" % [_state.players[0].workforce_used[0], _state.players[0].workforce[0], farm.stock_of("corn"), vat.stock, vat.status, still.stock, still.status, bar.stock_of("moonshine"), bar.sold_total, _state.players[0].dirty - dirty_chain0])
+	if made <= 0 or _state.players[0].dirty <= dirty_chain0:
+		_fail("corn never became moonshine sold in the bar: vat %s (%s, hatch %s), still %s (%s), bar %s" % [vat.stock, vat.status, _state.has_hatch(vat), still.stock, still.status, bar.stock])
+		return
 
 	# Moonshine: houses near the bar drink it, pay dirty money, and the region heats up from sales.
 	bar.stock["moonshine"] = 40

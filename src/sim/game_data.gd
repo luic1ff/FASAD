@@ -73,10 +73,14 @@ func load_all(game_mode: String = MODE_CITY) -> bool:
 			if str((buildings[type_id] as Dictionary).get("layer", "")) == "basement":
 				street[type_id] = buildings[type_id]
 		buildings = street
-		var fronts: Dictionary = regions.get("basement_fronts", {})
-		for room in fronts.keys(): # a speakeasy here opens through a saloon, not a city shop
+		var overrides: Dictionary = regions.get("basement_overrides", {})
+		for room in overrides.keys(): # a speakeasy here opens through a saloon and sells only moonshine
 			if buildings.has(room):
-				(buildings[room] as Dictionary)["front"] = (fronts[room] as Array).duplicate()
+				var def: Dictionary = (buildings[room] as Dictionary).duplicate(true)
+				var over: Dictionary = overrides[room]
+				for k in over.keys():
+					def[k] = over[k].duplicate() if over[k] is Array else over[k]
+				buildings[room] = def
 		region_tiers = regions.get("tiers", [])
 		if not _validate_regions():
 			return false

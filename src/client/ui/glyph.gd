@@ -177,6 +177,11 @@ func _good(o: Vector2, s: float) -> void:
 				draw_circle(_p(o, s, float(p[0]), float(p[1])), s * 0.17, c)
 		"clay", "sand":
 			_poly(o, s, [[0.08, 0.82], [0.3, 0.46], [0.5, 0.36], [0.72, 0.48], [0.92, 0.82]], c)
+		"meat": # a ham with its bone
+			draw_line(_p(o, s, 0.62, 0.4), _p(o, s, 0.86, 0.16), Color("#efe6d6"), maxf(2.0, s * 0.1))
+			draw_circle(_p(o, s, 0.88, 0.14), s * 0.07, Color("#efe6d6"))
+			draw_circle(_p(o, s, 0.42, 0.58), s * 0.3, c)
+			draw_circle(_p(o, s, 0.36, 0.52), s * 0.1, c.lightened(0.35))
 		"fruit":
 			draw_circle(_p(o, s, 0.5, 0.58), s * 0.32, c)
 			draw_line(_p(o, s, 0.5, 0.28), _p(o, s, 0.58, 0.12), Color("#5a3a1a"), 2.0)

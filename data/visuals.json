@@ -748,6 +748,7 @@
     ]
   },
   "buildings": {
+    "pig_farm": {"field":{"color":[0.45,0.36,0.26],"crop":[0.9,0.65,0.6],"rows":4,"height":0.1},"tiles":[2,2],"props":[{"model":"res://assets/period/barn.tscn","pos":[-1.2,1.2],"scale":1.1},{"model":"suburban/fence-2x3","pos":[0.6,-0.2],"scale":1.6}]},
     "saloon": {"model":"res://assets/period/diner.tscn","tiles":[2,1],"fill":0.85,"offset":[0,0.15],"props":[]},
     "general_store": {"model":"res://assets/period/grocery.tscn","tiles":[1,1],"fill":0.88,"props":[]},
     "trade_post": {"model":"res://assets/period/warehouse.tscn","tiles":[2,2],"offset":[0,-0.2],"props":[{"model":"res://assets/period/crates.tscn","pos":[-1.4,1.55],"scale":0.5},{"model":"res://assets/period/crates.tscn","pos":[-1,1.6],"scale":0.4,"rot":30},{"model":"res://assets/period/crates.tscn","pos":[1.2,1.5],"rot":90}]},

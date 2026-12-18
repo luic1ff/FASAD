@@ -34,9 +34,12 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 		snap["road_version"] = state.map.road_version
 		snap["roads"] = state.map.road_list()
 		var market: Dictionary = {} # the neutral trader's prices are public: everyone sees the glut
+		var market_buy: Dictionary = {}
 		for g in state.market.keys():
 			market[g] = RegionsTrade.price_of(state, str(g))
+			market_buy[g] = RegionsTrade.buy_price_of(state, str(g))
 		snap["market"] = market
+		snap["market_buy"] = market_buy
 		snap["winner"] = state.winner
 
 	var players: Array = []
@@ -162,6 +165,8 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 				e["revenue_min"] = roundi(b.revenue_rate)
 				if not b.trade.is_empty():
 					e["trade"] = b.trade.duplicate()
+				if not b.trade_buy.is_empty():
+					e["trade_buy"] = b.trade_buy.duplicate()
 				e["sealed"] = maxi(0, ceili(float(b.sealed_until - state.tick_number) / float(state.data.tick_rate)))
 		buildings.append(e)
 	snap["buildings"] = buildings
@@ -215,4 +220,5 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	e["routes_max"] = state.data.reg_i("routes_max")
 	e["crate_sec"] = maxi(0, ceili(float(p.crate_ready_tick - state.tick_number) / float(state.data.tick_rate)))
 	e["trade_min"] = roundi(state.stat_last_minute(p.player_id, "trade"))
+	e["imports_min"] = roundi(state.stat_last_minute(p.player_id, "imports"))
 	e["goal"] = RegionsTrade.goal_progress(state, p.player_id)

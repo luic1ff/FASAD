@@ -234,6 +234,8 @@ static func goods_in(state: WorldStateScript, pid: int, region: int) -> Dictiona
 static func materials_reason(state: WorldStateScript, pid: int, region: int, materials: Dictionary) -> String:
 	if materials.is_empty():
 		return ""
+	if storages_in(state, pid, region).is_empty():
+		return "в этом регионе нет вашего склада — материалы берутся со складов региона (ратуша, мини-ратуша, склад)"
 	var have: Dictionary = goods_in(state, pid, region)
 	var short: PackedStringArray = []
 	for g in materials.keys():
@@ -242,7 +244,7 @@ static func materials_reason(state: WorldStateScript, pid: int, region: int, mat
 			short.append("%s %d/%d" % [str((state.data.goods.get(g, {}) as Dictionary).get("name", g)).to_lower(), int(have.get(g, 0)), need])
 	if short.is_empty():
 		return ""
-	return "не хватает на складах региона: " + ", ".join(short)
+	return "не хватает на складах региона: " + ", ".join(short) + " — произведите или купите у торговца"
 
 
 # Takes goods from the region's storehouses (call materials_reason first).

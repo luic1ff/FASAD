@@ -518,6 +518,11 @@ func _refresh_top(me: Dictionary, snap: Dictionary, region: int) -> void:
 		if t3 < wf.size():
 			hands = "\nРабочие руки: заняты %d из %d" % [int(wf[t3][1]), int(wf[t3][0])]
 		tchip2.tooltip_text = "%s: %d жителей в %d домах%s" % [str(_data.region_tier(t3).get("name", "")), roundi(residents[t3]), counts[t3], hands]
+		if tl2 != null: # all hands of this tier busy: new buildings of this tier will stand idle
+			var full: bool = t3 < wf.size() and int(wf[t3][0]) > 0 and int(wf[t3][1]) >= int(wf[t3][0])
+			tl2.add_theme_color_override("font_color", BAD if full else TEXT)
+			if full:
+				tchip2.tooltip_text += "\nВсе руки заняты — новым зданиям не хватит рабочих. Стройте дома."
 
 
 const NOON: float = 13.0
@@ -1935,39 +1940,59 @@ func _launder_info(b: Dictionary, def: Dictionary) -> void:
 
 
 # Trade post: every good the trader buys, its price for everybody, on/off and the reserve to keep.
+# Trade post: per good one of three modes — nothing, sell above N, buy up to N.
 func _trade_info(b: Dictionary) -> void:
-	var market: Dictionary = (_view.get("snapshot") as Dictionary).get("market", {})
+	var snap: Dictionary = _view.get("snapshot") as Dictionary
+	var market: Dictionary = snap.get("market", {})
+	var market_buy: Dictionary = snap.get("market_buy", {})
 	var trade: Dictionary = b.get("trade", {})
+	var trade_buy: Dictionary = b.get("trade_buy", {})
 	var me: Dictionary = _view.call("my_player")
-	_info_col.add_child(_label("Продано за минуту: $%d. Цена общая для всех: чем больше везут, тем дешевле." % int(me.get("trade_min", 0)), 14, MUTED))
+	var head: Label = _label("За минуту: продано на $%d, куплено на $%d. Цена общая для всех игроков: продают — дешевеет, покупают — дорожает." % [int(me.get("trade_min", 0)), int(me.get("imports_min", 0))], 14, MUTED)
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info_col.add_child(head)
+	_info_col.add_child(_label("Кнопка слева: · ничего → Продавать → Покупать", 13, MUTED))
 	var base: Dictionary = _data.reg_dict("trader").get("goods", {})
+	var bx: int = int(b["x"])
+	var by: int = int(b["y"])
 	for g in base.keys():
 		var good: String = str(g)
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 5)
-		var on: bool = trade.has(good)
-		var cb: Button = _button("✓" if on else "·", func() -> void: _view.call("send", "set_trade", {"x": int(b["x"]), "y": int(b["y"]), "good": good, "keep": -1 if on else 20}), 14)
-		cb.toggle_mode = true
-		cb.set_pressed_no_signal(on)
-		cb.custom_minimum_size = Vector2(30, 0)
-		cb.tooltip_text = "Продавать торговцу" if not on else "Снять с продажи"
+		var selling: bool = trade.has(good)
+		var buying: bool = trade_buy.has(good)
+		var mode_txt: String = "Продаю" if selling else ("Покупаю" if buying else "·")
+		var cb: Button = _button(mode_txt, func() -> void:
+			if selling: # sell → buy up to 20
+				_view.call("send", "set_trade", {"x": bx, "y": by, "good": good, "keep": 20, "buy": 1})
+			elif buying: # buy → nothing
+				_view.call("send", "set_trade", {"x": bx, "y": by, "good": good, "keep": -1})
+			else: # nothing → sell above 20
+				_view.call("send", "set_trade", {"x": bx, "y": by, "good": good, "keep": 20}), 13)
+		cb.custom_minimum_size = Vector2(74, 0)
+		cb.tooltip_text = "Сейчас: %s. Нажмите, чтобы переключить" % ("продаю излишки" if selling else ("покупаю недостающее" if buying else "не торгую"))
 		row.add_child(cb)
 		row.add_child(_good_glyph(good, 20))
 		var nl: Label = _label(str(_view.call("good_name", good)), 14)
-		nl.custom_minimum_size.x = 80
+		nl.custom_minimum_size.x = 76
 		row.add_child(nl)
 		var price: int = int(market.get(good, 0))
-		var pl: Label = _label("$%d" % price, 14, GOOD if price >= int(base[g]) else (MID if price * 2 >= int(base[g]) else BAD))
-		pl.custom_minimum_size.x = 36
-		pl.tooltip_text = "Обычная цена $%d" % int(base[g])
+		var pl: Label = _label("$%d/$%d" % [price, int(market_buy.get(good, 0))], 13, GOOD if price >= int(base[g]) else (MID if price * 2 >= int(base[g]) else BAD))
+		pl.custom_minimum_size.x = 56
+		pl.tooltip_text = "Торговец платит $%d, продаёт за $%d. Обычная цена $%d" % [price, int(market_buy.get(good, 0)), int(base[g])]
 		row.add_child(pl)
-		if on:
-			var keep: int = int(trade[good])
-			row.add_child(_button("−", func() -> void: _view.call("send", "set_trade", {"x": int(b["x"]), "y": int(b["y"]), "good": good, "keep": maxi(0, keep - 10)}), 13))
-			var kl: Label = _label("оставлять %d" % keep, 13, MUTED)
-			kl.tooltip_text = "Сколько оставлять на каждом складе — остальное грузовики везут торговцу"
+		if selling or buying:
+			var keep: int = int(trade[good]) if selling else int(trade_buy[good])
+			var extra: Dictionary = {"buy": 1} if buying else {}
+			var minus: Dictionary = {"x": bx, "y": by, "good": good, "keep": maxi(0, keep - 10)}
+			minus.merge(extra)
+			var plus: Dictionary = {"x": bx, "y": by, "good": good, "keep": keep + 10}
+			plus.merge(extra)
+			row.add_child(_button("−", func() -> void: _view.call("send", "set_trade", minus), 13))
+			var kl: Label = _label(("оставлять %d" if selling else "до %d") % keep, 13, MUTED)
+			kl.tooltip_text = "Сколько оставлять на складах региона — остальное везут торговцу" if selling else "Докупать, пока на ваших складах в этом регионе меньше — торговец привозит сам"
 			row.add_child(kl)
-			row.add_child(_button("+", func() -> void: _view.call("send", "set_trade", {"x": int(b["x"]), "y": int(b["y"]), "good": good, "keep": keep + 10}), 13))
+			row.add_child(_button("+", func() -> void: _view.call("send", "set_trade", plus), 13))
 		_info_col.add_child(row)
 
 
@@ -2036,9 +2061,13 @@ func _room_info(b: Dictionary, def: Dictionary) -> void:
 		line += ": " + str(_view.call("good_name", str(b["status_good"]))).to_lower()
 	_info_col.add_child(_label(line, 16, GOOD if status == "ok" else MID))
 	if not bool(b.get("hatch", true)):
-		_info_col.add_child(_label("Нет люка: сеть оторвана от квартала 2×2 — грузовики сюда не доедут", 14, BAD))
+		var nh: Label = _label("Нет люка: сеть оторвана от квартала 2×2 — грузовики сюда не доедут. Что делать: прокопайте туннель до клетки под одним из 4 домов квартала 2×2.", 14, BAD)
+		nh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_info_col.add_child(nh)
+	else:
+		_add_hint(b, def)
 	if int(def.get("workers", 0)) > 0:
-		_info_col.add_child(_label("Рабочие: %d/%d" % [int(b.get("staff", 0)), int(def["workers"])], 15))
+		_info_col.add_child(_label("Рабочие: %d/%d (%s)" % [int(b.get("staff", 0)), int(def["workers"]), str(_data.region_tier(int(def.get("workforce", 0))).get("name", ""))], 15))
 	if def.has("recipe"):
 		var r: Dictionary = def["recipe"]
 		_info_col.add_child(_label("%s → %s за %d с" % [_mat_text(r.get("inputs", {})), _mat_text(r.get("outputs", {})), int(r.get("cycle_sec", 0))], 14, MUTED))
@@ -2180,6 +2209,57 @@ const ISSUES: Dictionary = {
 }
 
 
+# Who makes a good in this mode (short names), for "build X" hints.
+func _makers_of(good: String) -> String:
+	var names: PackedStringArray = []
+	for id in _data.buildings.keys():
+		var def: Dictionary = _data.building_def(str(id))
+		if ((def.get("recipe", {}) as Dictionary).get("outputs", {}) as Dictionary).has(good):
+			names.append(str(def.get("name", id)).to_lower())
+	return " или ".join(names) if not names.is_empty() else ""
+
+
+# One plain sentence: what to do about this building's problem. Empty when it works.
+func _what_to_do(b: Dictionary, def: Dictionary) -> String:
+	var status: String = str(b.get("status", "ok"))
+	var issue: String = str(b.get("issue", ""))
+	var good: String = str(b.get("issue_good", b.get("status_good", "")))
+	if good == "":
+		good = str(b.get("status_good", ""))
+	var gname: String = str(_view.call("good_name", good)).to_lower() if good != "" else ""
+	var tradeable: bool = (_data.reg_dict("trader").get("goods", {}) as Dictionary).has(good)
+	if status == "no_workers":
+		var tier: int = int(def.get("workforce", 0))
+		var wf: Array = (_view.call("my_player") as Dictionary).get("workforce", [])
+		var free: int = (int(wf[tier][0]) - int(wf[tier][1])) if tier < wf.size() else 0
+		return "Что делать: постройте ещё дома (%s) — каждый дом даёт руки. Свободных рук сейчас: %d. Или поставьте на паузу менее нужное здание." % [str(_data.region_tier(tier).get("name", "")), maxi(free, 0)]
+	if issue == "no_trucks":
+		return "Что делать: купите грузовик (кнопка с грузовиком внизу) и проверьте, что к поставщику ведёт дорога."
+	if issue == "no_source" or (status == "no_input" and issue == ""):
+		var makers: String = _makers_of(good)
+		var parts: PackedStringArray = []
+		if makers != "":
+			parts.append("постройте " + makers)
+		parts.append("привезите маршрутом со склада другого региона")
+		if tradeable:
+			parts.append("купите у торговца (торговый пост)")
+		return "Что делать — %s нет нигде рядом: %s." % [gname, ", ".join(parts)]
+	if issue == "short_supply":
+		return "Что делать: %s делают, но мало — постройте ещё %s%s." % [gname, _makers_of(good), " или докупите у торговца" if tradeable else ""]
+	if status == "output_full":
+		return "Что делать: готовое некуда деть — нужен свободный грузовик и склад (ратуша, мини-ратуша, склад), магазин или торговец."
+	return ""
+
+
+func _add_hint(b: Dictionary, def: Dictionary) -> void:
+	var hint: String = _what_to_do(b, def)
+	if hint == "":
+		return
+	var hl: Label = _label(hint, 14, MID)
+	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info_col.add_child(hl)
+
+
 func _work_info(b: Dictionary, def: Dictionary) -> void:
 	var status: String = str(b.get("status", "ok"))
 	var line: String = str(WORK_STATUS.get(status, status))
@@ -2188,6 +2268,7 @@ func _work_info(b: Dictionary, def: Dictionary) -> void:
 	_info_col.add_child(_label(line, 16, GOOD if status == "ok" else MID))
 	if str(b.get("issue", "")) != "":
 		_info_col.add_child(_label("%s: %s" % [str(ISSUES.get(str(b["issue"]), b["issue"])), str(_view.call("good_name", str(b.get("issue_good", "")))).to_lower()], 15, BAD))
+	_add_hint(b, def)
 	if int(def.get("workers", 0)) > 0:
 		_info_col.add_child(_label("Рабочие: %d/%d (%s)" % [int(b.get("staff", 0)), int(def["workers"]), str(_data.region_tier(int(def.get("workforce", 0))).get("name", ""))], 15))
 	if def.has("service"):

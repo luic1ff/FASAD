@@ -58,15 +58,15 @@
   "lumberjack": {
     "short": "Лесоруб", "group": "raw", "chain": "wood",
     "name": "Хижина лесоруба", "size": [1, 1], "zone": "outer", "workers": 1, "workforce": 0,
-    "cost": 50, "materials": {"wood": 1}, "upkeep_per_min": 1, "storage": 12,
+    "cost": 50, "upkeep_per_min": 1, "storage": 12,
     "recipe": {"inputs": {}, "outputs": {"logs": 2}, "cycle_sec": 15},
     "color": [0.5, 0.36, 0.22], "height": 0.9,
-    "description": "Валит лес и складывает брёвна. Лес есть в любом регионе."
+    "description": "Валит лес и складывает брёвна. Лес есть в любом регионе. Строится только за деньги: доски для него не нужны."
   },
   "lumber_camp": {
     "short": "Лесопилка", "group": "factory", "chain": "wood",
     "name": "Лесопилка", "size": [2, 1], "zone": "outer", "workers": 2, "workforce": 0,
-    "cost": 100, "materials": {"wood": 2}, "upkeep_per_min": 2, "storage": 12,
+    "cost": 100, "upkeep_per_min": 2, "storage": 12,
     "recipe": {"inputs": {"logs": 2}, "outputs": {"wood": 2}, "cycle_sec": 15},
     "color": [0.55, 0.4, 0.25], "height": 1.0,
     "description": "Пилит доски из брёвен. Одна лесопилка — на одного-двух лесорубов."
@@ -120,18 +120,26 @@
     "description": "Шьёт одежду из шерсти. Одежда нужна всем жителям."
   },
   "corn_farm": {
-    "short": "Кукуруза", "group": "raw", "chain": "canned",
+    "short": "Кукуруза", "group": "raw", "chain": "corn",
     "name": "Кукурузное поле", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 150, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 16,
     "recipe": {"inputs": {}, "outputs": {"corn": 4}, "cycle_sec": 20},
     "color": [0.95, 0.8, 0.25], "height": 0.5,
     "description": "Кукуруза: в консервы, а в подвале — в брагу и самогон."
   },
+  "pig_farm": {
+    "short": "Свиньи", "group": "raw", "chain": "canned", "unlock_tier": 2,
+    "name": "Свиноферма", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 150, "materials": {"wood": 4}, "upkeep_per_min": 2, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"meat": 2}, "cycle_sec": 20},
+    "color": [0.85, 0.6, 0.55], "height": 0.5,
+    "description": "Мясо для консервов. Открывается с Рабочими. Руки — Селяне."
+  },
   "cannery": {
     "short": "Консервы", "group": "factory", "chain": "canned", "unlock_tier": 2,
     "name": "Консервный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 1,
     "cost": 450, "materials": {"wood": 4, "brick": 6}, "upkeep_per_min": 8, "storage": 16,
-    "recipe": {"inputs": {"corn": 4}, "outputs": {"canned": 6}, "cycle_sec": 15},
+    "recipe": {"inputs": {"meat": 2, "corn": 2}, "outputs": {"canned": 4}, "cycle_sec": 15},
     "color": [0.9, 0.9, 0.85], "height": 1.8,
     "description": "Консервы для Рабочих и выше. Работают Рабочие."
   },
@@ -192,7 +200,7 @@
     "description": "Стекло для домов Богачей. Работают Служащие."
   },
   "orchard": {
-    "short": "Сад", "group": "raw", "chain": "soda", "unlock_tier": 2, "resource": "fruit",
+    "short": "Сад", "group": "raw", "chain": "soda", "unlock_tier": 3, "resource": "fruit",
     "name": "Фруктовый сад", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 150, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 12,
     "recipe": {"inputs": {}, "outputs": {"fruit": 3}, "cycle_sec": 20},
@@ -208,7 +216,7 @@
     "description": "Газировка для Служащих и Богачей."
   },
   "tobacco_farm": {
-    "short": "Табак", "group": "raw", "chain": "cigars", "unlock_tier": 3, "resource": "tobacco",
+    "short": "Табак", "group": "raw", "chain": "cigars", "unlock_tier": 4, "resource": "tobacco",
     "name": "Табачная плантация", "size": [2, 2], "zone": "outer", "workers": 3, "workforce": 0,
     "cost": 200, "materials": {"wood": 4}, "upkeep_per_min": 3, "storage": 12,
     "recipe": {"inputs": {}, "outputs": {"tobacco": 3}, "cycle_sec": 20},
@@ -241,8 +249,8 @@
     "short": "Торговец", "group": "hall",
     "name": "Торговый пост", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 300, "materials": {"wood": 8}, "upkeep_per_min": 4, "storage": 30, "trader": true,
-    "sells": ["wood", "brick", "bread", "clothes", "canned", "coal", "steel", "glass", "concrete"],
+    "sells": ["wood", "brick", "bread", "clothes", "canned", "coal", "steel", "glass", "concrete", "corn"],
     "color": [0.6, 0.5, 0.3], "height": 1.2,
-    "description": "Нейтральный торговец скупает излишки за чистые деньги. Выберите в нём товары и сколько оставлять на складах. Цена общая для всех игроков: чем больше везут, тем дешевле."
+    "description": "Нейтральный торговец. Продавайте ему излишки или покупайте то, чего у вас нет (дороже). Цена общая для всех игроков: чем больше продают — тем дешевле, чем больше покупают — тем дороже."
   }
 }

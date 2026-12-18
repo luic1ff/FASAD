@@ -171,6 +171,9 @@ func _demo_regions(view: Node) -> void:
 		elif arg == "--under":
 			await get_tree().create_timer(1.0).timeout
 			view.call("set_underground", true)
+			var bar_front: Object = _first_of(ws, "saloon")
+			if bar_front != null: # screenshots: frame the cellars
+				view.call("focus_tile", (bar_front.get("tile") as Vector2i) + Vector2i(-3, 1))
 		elif arg.begins_with("--select="):
 			var s2: PackedStringArray = arg.trim_prefix("--select=").split(",")
 			await get_tree().create_timer(1.0).timeout

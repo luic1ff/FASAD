@@ -189,16 +189,48 @@ static func price_of(state: WorldStateScript, good: String) -> int:
 	return maxi(1, roundi(base * float(state.market.get(good, 1.0))))
 
 
+# What the trader asks when you buy from him: dearer than he pays, so nobody can loop him.
+static func buy_price_of(state: WorldStateScript, good: String) -> int:
+	var cfg: Dictionary = state.data.reg_dict("trader")
+	var base: float = float((cfg.get("goods", {}) as Dictionary).get(good, 0))
+	return maxi(1, ceili(base * float(state.market.get(good, 1.0)) * float(cfg.get("buy_markup", 1.5))))
+
+
 static func _traders(state: WorldStateScript) -> void:
 	var data: GameDataScript = state.data
 	var cfg: Dictionary = data.reg_dict("trader")
 	var per_sec: int = int(cfg.get("sell_per_sec", 1))
+	var buy_sec: int = int(cfg.get("buy_per_sec", 1))
 	var drop: float = float(cfg.get("drop_per_unit", 0.006))
 	var floor_f: float = float(cfg.get("min", 0.35))
+	var top: float = float(cfg.get("max", 1.6))
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
 		if not bool(data.building_def(b.type_id).get("trader", false)) or not _working(state, b):
 			continue
+		# Buying: the trader's own wagon brings it to your storehouse in this region, nothing to truck.
+		if not b.trade_buy.is_empty():
+			var stores: Array[WorldStateScript.BuildingState] = storages_in(state, b.owner, b.district)
+			var p: WorldStateScript.PlayerState = state.players[b.owner]
+			for g2 in b.trade_buy.keys():
+				var want: String = str(g2)
+				if not state.market.has(want):
+					continue
+				for _j in range(buy_sec):
+					if _region_stock(stores, want) >= int(b.trade_buy[g2]):
+						break
+					var dest: WorldStateScript.BuildingState = null
+					for s in stores:
+						if state.free_space(s, want) > 0:
+							dest = s
+							break
+					var cost: int = buy_price_of(state, want)
+					if dest == null or p.money < cost:
+						break
+					p.money -= cost
+					state.add_stat(b.owner, "imports", float(cost))
+					dest.stock[want] = dest.stock_of(want) + 1
+					state.market[want] = minf(top, float(state.market[want]) + drop)
 		for g in b.stock.keys():
 			var good: String = str(g)
 			if not state.market.has(good):
@@ -216,10 +248,10 @@ static func _traders(state: WorldStateScript) -> void:
 
 static func _recover_market(state: WorldStateScript) -> void:
 	var cfg: Dictionary = state.data.reg_dict("trader")
-	var top: float = float(cfg.get("max", 1.3))
+	var normal: float = float(cfg.get("start", 1.0))
 	var step: float = float(cfg.get("recover_per_min", 0.05)) / 60.0
 	for g in state.market.keys():
-		state.market[g] = move_toward(float(state.market[g]), top, step)
+		state.market[g] = move_toward(float(state.market[g]), normal, step)
 
 
 # ---------------------------------------------------------------- the goal of the match

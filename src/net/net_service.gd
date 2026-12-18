@@ -15,7 +15,7 @@ const HELLO_TIMEOUT_SEC: float = 5.0
 const HOST_PEER_ID: int = 1
 
 # Whitelist of intent actions and the payload keys each may carry (value = expected type).
-const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2", "all", "blueprint"] # missing = server picks
+const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2", "all", "blueprint", "buy"] # missing = server picks
 const INTENT_SCHEMA: Dictionary = {
 	"build": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT, "blueprint": TYPE_INT},
 	"demolish": {"x": TYPE_INT, "y": TYPE_INT},
@@ -34,7 +34,7 @@ const INTENT_SCHEMA: Dictionary = {
 	"upgrade_hall": {"x": TYPE_INT, "y": TYPE_INT},
 	"move_building": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "rot": TYPE_INT},
 	"realize_blueprints": {"x": TYPE_INT, "y": TYPE_INT, "all": TYPE_INT},
-	"set_trade": {"x": TYPE_INT, "y": TYPE_INT, "good": TYPE_STRING, "keep": TYPE_INT},
+	"set_trade": {"x": TYPE_INT, "y": TYPE_INT, "good": TYPE_STRING, "keep": TYPE_INT, "buy": TYPE_INT},
 	"set_route": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "good": TYPE_STRING, "target": TYPE_INT},
 	"plant_crate": {"x": TYPE_INT, "y": TYPE_INT},
 }

@@ -59,18 +59,18 @@
     "fruit": {"name": "Фрукты"},
     "tobacco": {"name": "Табак"}
   },
-  "_underworld": "MVP underground of this mode. Hatches only under a 2x2 square of your houses. underground_rooms = the rooms offered here; basement_fronts overrides a room's street door. luxury goods of a tier are optional: houses within speakeasy_radius of your working speakeasy buy them for dirty money (luxury_price, else goods.json base_price) and pay up to luxury_tax_bonus more taxes.",
+  "_underworld": "MVP underground of this mode. Hatches only under a 2x2 square of your houses. underground_rooms = the rooms offered here; basement_overrides replaces keys of a room here (a speakeasy opens through a saloon and sells only moonshine). luxury goods of a tier are optional: houses within speakeasy_radius of your working speakeasy buy them for dirty money (luxury_price, else goods.json base_price) and pay up to luxury_tax_bonus more taxes.",
   "underground_rooms": ["mash_vat", "still", "speakeasy", "stash"],
-  "basement_fronts": {"speakeasy": ["saloon"]},
+  "basement_overrides": {"speakeasy": {"front": ["saloon"], "sells": ["moonshine"]}},
   "speakeasy_radius": 12,
   "luxury_tax_bonus": 0.35,
   "luxury_price": {"moonshine": 12},
   "_store": "A general store sells goods from your storehouses in its region to residents when there are more than keep units: sell_per_min units per minute at the trader's base price x price_factor. Its takings count for laundering.",
   "store": {"goods": ["bread", "clothes", "canned"], "keep": 15, "sell_per_min": 6, "price_factor": 0.8},
-  "_trader": "Neutral trader (trade posts): buys the goods listed in goods at base x market, the market factor is shared by all players. Every unit sold lowers it by drop_per_unit (down to min); it recovers by recover_per_min towards max.",
+  "_trader": "Neutral trader (trade posts): buys the goods listed in goods at base x market and sells them at base x market x buy_markup straight into your storehouse in the post's region. The market factor is shared by all players: every unit sold lowers it by drop_per_unit (down to min), every unit bought raises it (up to max); it drifts back to start by recover_per_min.",
   "trader": {
-    "goods": {"wood": 5, "brick": 9, "bread": 6, "clothes": 10, "canned": 11, "coal": 7, "steel": 16, "glass": 14, "concrete": 12},
-    "max": 1.3, "min": 0.35, "start": 1.0, "drop_per_unit": 0.006, "recover_per_min": 0.05, "sell_per_sec": 1
+    "goods": {"wood": 5, "brick": 9, "bread": 6, "clothes": 10, "canned": 11, "coal": 7, "steel": 16, "glass": 14, "concrete": 12, "corn": 3},
+    "max": 1.6, "min": 0.35, "start": 1.0, "drop_per_unit": 0.006, "recover_per_min": 0.05, "sell_per_sec": 1, "buy_per_sec": 1, "buy_markup": 1.5
   },
   "_routes": "A route: a truck carries a good from one of your storehouses to another while the destination holds fewer than its target.",
   "routes_max": 8,
