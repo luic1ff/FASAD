@@ -25,6 +25,11 @@ func _ready() -> void:
 	add_child(region_hud)
 	region_hud.call("setup", region_view, get_node("HUD"))
 	get_node("HUD").call("set_regions", region_view, region_hud)
+	for arg in OS.get_cmdline_user_args(): # "--join=CODE": enter an online room straight away (testing)
+		if arg.begins_with("--join="):
+			await get_tree().create_timer(0.5).timeout
+			get_node("HUD").get("_menu_panel").call("_enter_room", arg.trim_prefix("--join="))
+			return
 	if OS.get_cmdline_user_args().has("--regions"):
 		await _demo_regions(region_view)
 		return

@@ -31,6 +31,9 @@ var ready_world: bool = false
 var mode: String = "select" # "select" | "build" | "road" | "demolish" | "found" | "move" | "copy" | "upgrade"
 var planning: bool = false # blueprints instead of buildings: placed free, built later
 var move_id: int = -1 # "move": the building picked up, -1 while choosing one
+var perf: Dictionary = {} # "--perf": section -> [total usec, count, max usec], printed every 5 s
+var _perf_on: bool = OS.get_cmdline_user_args().has("--perf")
+var _perf_t: float = 0.0
 var _click_guard_ms: int = 0 # clicks before this time are ignored (the click that closed a menu or map)
 var build_type: String = ""
 var selected_tile: Vector2i = Vector2i(-1, -1)
@@ -512,9 +515,22 @@ func _ring(center: Vector3, radius_tiles: float, color: Color, width: float) -> 
 
 # ---------------------------------------------------------------- snapshot
 
+func perf_add(section: String, usec: int) -> void:
+	if not _perf_on:
+		return
+	var row: Array = perf.get(section, [0, 0, 0])
+	perf[section] = [int(row[0]) + usec, int(row[1]) + 1, maxi(int(row[2]), usec)]
+
+
 func apply_snapshot(snap: Dictionary) -> void:
 	if str(snap.get("mode", "city")) != "regions":
 		return
+	var t_all: int = Time.get_ticks_usec()
+	_apply_snapshot(snap)
+	perf_add("snapshot total", Time.get_ticks_usec() - t_all)
+
+
+func _apply_snapshot(snap: Dictionary) -> void:
 	if not ready_world:
 		if not _build_world():
 			return
@@ -525,10 +541,13 @@ func apply_snapshot(snap: Dictionary) -> void:
 		local_player_id = int(_net.get("local_player_id"))
 	var rv: int = int(snap.get("road_version", 0))
 	if rv != _road_version:
+		var t_road: int = Time.get_ticks_usec()
 		var list: PackedInt32Array = snap.get("roads", PackedInt32Array())
 		map.apply_road_list(list, rv)
 		_road_version = rv
 		_rebuild_roads()
+		perf_add("roads rebuild", Time.get_ticks_usec() - t_road)
+	var t_b: int = Time.get_ticks_usec()
 	halls.clear()
 	_buildings_by_tile.clear()
 	_buildings_by_id.clear()
@@ -560,6 +579,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 		if not seen.has(id_var):
 			(_building_nodes[id_var] as Node3D).queue_free()
 			_building_nodes.erase(id_var)
+	perf_add("buildings", Time.get_ticks_usec() - t_b)
 	_refresh_trucks(snap.get("trucks", []))
 	_refresh_rings()
 	if not _focused and local_player_id >= 0:
@@ -574,7 +594,9 @@ func apply_snapshot(snap: Dictionary) -> void:
 		set_mode("found", "town_hall")
 	elif mode == "found" and bool(my_player().get("has_town", false)):
 		set_mode("select", "")
+	var t_hud: int = Time.get_ticks_usec()
 	snapshot_applied.emit()
+	perf_add("hud refresh", Time.get_ticks_usec() - t_hud)
 
 
 func _enter() -> void:
@@ -903,6 +925,17 @@ func _refresh_rings() -> void:
 func _process(delta: float) -> void:
 	if not is_active():
 		return
+	if _perf_on:
+		perf_add("frame", roundi(delta * 1000000.0))
+		_perf_t += delta
+		if _perf_t >= 5.0:
+			_perf_t = 0.0
+			var line: PackedStringArray = ["PERF fps %d" % Engine.get_frames_per_second()]
+			for k in perf.keys():
+				var r: Array = perf[k]
+				line.append("%s: n=%d avg=%.1fms max=%.1fms" % [k, int(r[1]), float(r[0]) / maxf(1.0, float(r[1])) / 1000.0, float(r[2]) / 1000.0])
+			print(" | ".join(line))
+			perf.clear()
 	if not _ui_blocked:
 		if _road_start.x >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_road_start = Vector2i(-1, -1)

@@ -522,14 +522,22 @@ func _compute_region_centers() -> void:
 		district_centers.append(found)
 
 
-# Rebuilds every road from a snapshot list (client side).
+var _client_roads: Dictionary = {} # client side: tile index -> owner, as of the last applied list
+
+
+# Brings the roads in line with a snapshot list (client side): only tiles that changed are touched,
+# so another player laying a road costs a few tiles, not a pass over the whole world.
 func apply_road_list(list: PackedInt32Array, version: int) -> void:
-	for i in range(roads.size()):
-		if roads[i] == 1:
-			set_road(Vector2i(i % width, i / width), -1)
+	var now: Dictionary = {}
 	for v in list:
-		var idx: int = v >> 3
-		set_road(Vector2i(idx % width, idx / width), v & 7)
+		now[v >> 3] = v & 7
+	for idx in _client_roads.keys():
+		if not now.has(idx):
+			set_road(Vector2i(int(idx) % width, int(idx) / width), -1)
+	for idx2 in now.keys():
+		if int(_client_roads.get(idx2, -1)) != int(now[idx2]):
+			set_road(Vector2i(int(idx2) % width, int(idx2) / width), int(now[idx2]))
+	_client_roads = now
 	road_version = version
 
 
