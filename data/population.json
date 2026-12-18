@@ -1,0 +1,14 @@
+{
+  "_comment": "Resident tiers, lowest first. A district climbs one tier after its basic needs stay met for upgrade_sec, and falls back (never below its start tier) when they stay unmet for downgrade_sec. max_tier / start_tier per district type live in city_map.json: the closer to the centre, the higher a district can grow. Luxury needs are optional: they raise the population cap and pay well.",
+  "tiers": [
+    {"name": "Рабочие", "wealth": 0.8, "pop_factor": 1.0, "land_factor": 1.0, "basic": ["canned"], "luxury": ["moonshine"], "color": [0.8, 0.62, 0.45]},
+    {"name": "Служащие", "wealth": 1.4, "pop_factor": 1.35, "land_factor": 1.4, "basic": ["canned", "soda"], "luxury": ["moonshine"], "color": [0.55, 0.75, 0.95]},
+    {"name": "Богачи", "wealth": 2.4, "pop_factor": 1.6, "land_factor": 2.0, "basic": ["canned", "soda", "cigars"], "luxury": ["moonshine"], "color": [1.0, 0.82, 0.4]}
+  ],
+  "upgrade_satisfaction": 0.75,
+  "upgrade_pop_ratio": 0.9,
+  "downgrade_satisfaction": 0.3,
+  "upgrade_sec": 90,
+  "downgrade_sec": 150,
+  "luxury_pop_bonus": 0.3
+}

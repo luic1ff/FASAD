@@ -1,0 +1,250 @@
+extends RefCounted
+# Truck dispatch and movement. Goods never teleport: every unit rides a truck along roads.
+#
+# Dispatch, per player:
+#   1) consumers (recipe inputs, shop goods) pull from the nearest producer or storage;
+#   2) producers push surplus to the nearest storage (HQ / warehouse).
+# Reservations (reserved_in / reserved_out) keep two trucks from chasing the same goods.
+# Demolished buildings are noticed lazily when a truck arrives.
+
+const WorldStateScript = preload("res://src/sim/world_state.gd")
+const GameDataScript = preload("res://src/sim/game_data.gd")
+
+
+static func dispatch(state: WorldStateScript) -> void:
+	for p in state.players:
+		if p.active:
+			_dispatch_player(state, p.player_id)
+
+
+static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
+	var data: GameDataScript = state.data
+	var truck_cap: int = data.bal_i("truck_capacity")
+	var min_load: int = data.bal_i("min_truck_load")
+	var idle: Array[WorldStateScript.TruckState] = []
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		if t.owner == pid and t.is_idle():
+			idle.append(t)
+
+	# 1) pull requests, most starved buildings first (stable by id), so scarce goods are shared
+	var requests: Array[Dictionary] = []
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != pid:
+			continue
+		b.logistics_issue = ""
+		b.issue_good = ""
+		if b.paused:
+			continue
+		for good in data.requests_of(b.type_id):
+			var need: int = state.free_space(b, good)
+			var have: int = b.stock_of(good) + int(b.reserved_in.get(good, 0))
+			if need <= 0 or (need < min_load and have > 0):
+				continue
+			requests.append({"b": b, "good": good, "have": have})
+	requests.sort_custom(func(a: Dictionary, c: Dictionary) -> bool:
+		if int(a["have"]) != int(c["have"]):
+			return int(a["have"]) < int(c["have"])
+		return (a["b"] as WorldStateScript.BuildingState).id < (c["b"] as WorldStateScript.BuildingState).id)
+
+	for r in requests:
+		var b: WorldStateScript.BuildingState = r["b"]
+		var good: String = r["good"]
+		var need: int = state.free_space(b, good)
+		var have: int = b.stock_of(good)
+		var waiting: bool = int(b.reserved_in.get(good, 0)) > 0
+		var source: WorldStateScript.BuildingState = _best_source(state, b, good)
+		if source == null:
+			if not waiting:
+				_set_issue(b, "short_supply" if _has_producer(state, b, good) else "no_source", good)
+			continue
+		var amount: int = mini(mini(truck_cap, need), source.available(good))
+		if amount < min_load and have > 0:
+			continue
+		if idle.is_empty():
+			if not waiting:
+				_set_issue(b, "no_trucks", good)
+			continue
+		_assign(state, _take_nearest(state, idle, source.access), source, b, good, amount)
+
+	# 2) push surplus to storage
+	var push_fraction: float = data.bal_f("push_fraction")
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != pid or data.is_storage(b.type_id):
+			continue
+		var threshold: int = maxi(min_load, ceili(float(data.storage_of(b.type_id)) * push_fraction))
+		for good in data.offers_of(b.type_id):
+			var avail: int = b.available(good)
+			if avail < threshold:
+				continue
+			var dest: WorldStateScript.BuildingState = _best_storage(state, b, good)
+			if dest == null:
+				continue
+			if idle.is_empty():
+				return
+			var amount: int = mini(mini(truck_cap, avail), state.free_space(dest, good))
+			if amount < min_load:
+				continue
+			_assign(state, _take_nearest(state, idle, b.access), b, dest, good, amount)
+
+
+static func _set_issue(b: WorldStateScript.BuildingState, issue: String, good: String) -> void:
+	if b.logistics_issue == "":
+		b.logistics_issue = issue
+		b.issue_good = good
+
+
+static func _best_source(state: WorldStateScript, dest: WorldStateScript.BuildingState, good: String) -> WorldStateScript.BuildingState:
+	var data: GameDataScript = state.data
+	var dest_is_storage: bool = data.is_storage(dest.type_id)
+	var min_load: int = data.bal_i("min_truck_load")
+	var best: WorldStateScript.BuildingState = null
+	var best_score: int = 1 << 30
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != dest.owner or b.id == dest.id or b.available(good) <= 0:
+			continue
+		if not data.offers_of(b.type_id).has(good):
+			continue
+		if dest_is_storage and data.is_storage(b.type_id):
+			continue
+		var score: int = state.map.road_distance(b.access, dest.access)
+		if b.available(good) < min_load:
+			score += 10000 # prefer a full load when one exists
+		if score < best_score:
+			best_score = score
+			best = b
+	return best
+
+
+# True if the player owns anything that makes or stores this good (it is just empty right now).
+static func _has_producer(state: WorldStateScript, dest: WorldStateScript.BuildingState, good: String) -> bool:
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner == dest.owner and b.id != dest.id and not state.data.is_storage(b.type_id) and state.data.offers_of(b.type_id).has(good):
+			return true
+	return false
+
+
+static func _best_storage(state: WorldStateScript, src: WorldStateScript.BuildingState, good: String) -> WorldStateScript.BuildingState:
+	var best: WorldStateScript.BuildingState = null
+	var best_dist: int = 1 << 30
+	var min_load: int = state.data.bal_i("min_truck_load")
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != src.owner or not state.data.is_storage(b.type_id):
+			continue
+		if state.free_space(b, good) < min_load:
+			continue
+		var dist: int = state.map.road_distance(src.access, b.access)
+		if dist < best_dist:
+			best_dist = dist
+			best = b
+	return best
+
+
+static func _take_nearest(state: WorldStateScript, idle: Array[WorldStateScript.TruckState], target: Vector2i) -> WorldStateScript.TruckState:
+	var best_i: int = 0
+	var best_dist: int = 1 << 30
+	for i in range(idle.size()):
+		var d: int = state.map.road_distance(idle[i].tile, target)
+		if d < best_dist:
+			best_dist = d
+			best_i = i
+	var t: WorldStateScript.TruckState = idle[best_i]
+	idle.remove_at(best_i)
+	return t
+
+
+static func _assign(state: WorldStateScript, t: WorldStateScript.TruckState, source: WorldStateScript.BuildingState, dest: WorldStateScript.BuildingState, good: String, amount: int) -> void:
+	source.reserved_out[good] = int(source.reserved_out.get(good, 0)) + amount
+	dest.reserved_in[good] = int(dest.reserved_in.get(good, 0)) + amount
+	t.phase = "to_source"
+	t.source_id = source.id
+	t.dest_id = dest.id
+	t.good = good
+	t.amount = amount
+	t.cargo = 0
+	_set_path(state, t, source.access)
+
+
+static func _set_path(state: WorldStateScript, t: WorldStateScript.TruckState, target: Vector2i) -> void:
+	t.path = state.map.find_path(t.tile, target)
+	t.path_index = 0
+	t.seg_progress = 0.0
+	if t.path.is_empty():
+		t.path.append(t.tile) # unreachable: arrive immediately and let arrival logic cancel
+
+
+static func _release(b: WorldStateScript.BuildingState, field: String, good: String, amount: int) -> void:
+	if b == null:
+		return
+	var dict: Dictionary = b.reserved_in if field == "in" else b.reserved_out
+	dict[good] = maxi(0, int(dict.get(good, 0)) - amount)
+
+
+static func _clear_job(t: WorldStateScript.TruckState) -> void:
+	t.phase = ""
+	t.source_id = -1
+	t.dest_id = -1
+	t.good = ""
+	t.amount = 0
+	t.cargo = 0
+	t.path.clear()
+
+
+static func move_trucks(state: WorldStateScript) -> void:
+	var step: float = state.data.bal_f("truck_speed_tiles_per_sec") / float(state.data.tick_rate)
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		if t.path.is_empty():
+			continue
+		t.seg_progress += step
+		while t.seg_progress >= 1.0 and t.path_index < t.path.size() - 1:
+			t.path_index += 1
+			t.seg_progress -= 1.0
+		if t.path_index >= t.path.size() - 1:
+			t.tile = t.path[t.path.size() - 1]
+			t.pos = Vector2(t.tile)
+			t.path.clear()
+			_arrive(state, t)
+		else:
+			var a: Vector2i = t.path[t.path_index]
+			var b: Vector2i = t.path[t.path_index + 1]
+			t.tile = a
+			t.pos = Vector2(a).lerp(Vector2(b), t.seg_progress)
+
+
+static func _arrive(state: WorldStateScript, t: WorldStateScript.TruckState) -> void:
+	var source: WorldStateScript.BuildingState = state.building(t.source_id)
+	var dest: WorldStateScript.BuildingState = state.building(t.dest_id)
+	if t.phase == "to_source":
+		if source == null or dest == null:
+			_release(source, "out", t.good, t.amount)
+			_release(dest, "in", t.good, t.amount)
+			_clear_job(t)
+			return
+		var loaded: int = clampi(source.stock_of(t.good), 0, t.amount)
+		source.stock[t.good] = source.stock_of(t.good) - loaded
+		_release(source, "out", t.good, t.amount)
+		if loaded <= 0:
+			_release(dest, "in", t.good, t.amount)
+			_clear_job(t)
+			return
+		t.cargo = loaded
+		t.phase = "to_dest"
+		_set_path(state, t, dest.access)
+	elif t.phase == "to_dest":
+		if dest == null:
+			state.push_event(t.owner, "cargo_lost", {"good": t.good, "amount": t.cargo})
+			_clear_job(t)
+			return
+		var space: int = state.data.storage_of(dest.type_id) - dest.stock_of(t.good)
+		var delivered: int = mini(t.cargo, maxi(0, space))
+		dest.stock[t.good] = dest.stock_of(t.good) + delivered
+		_release(dest, "in", t.good, t.amount)
+		if delivered < t.cargo:
+			state.push_event(t.owner, "cargo_lost", {"good": t.good, "amount": t.cargo - delivered})
+		_clear_job(t)

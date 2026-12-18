@@ -1,0 +1,160 @@
+{
+  "_comment": "Client-only art config. Models are '<kit>/<model>' = assets/kenney/<kit>/<model>.glb (Kenney City Kits, CC0). One kit unit = one road tile; 'kit_scale' maps it to world units (a tile is 'tile' = 2 world units). Kit models face +Z; 'front_yaw' turns them to face -Z, our facade side. Positions in building specs are world units from the footprint centre, front = -Z.",
+  "tile": 2.0,
+  "kit_scale": 2.0,
+  "front_yaw": 180,
+  "no_window_kits": ["roads", "cars"],
+  "_kit_textures": "Palette variation per kit: brick-red commercial, dark-roofed suburban; industrial keeps its own colormap.",
+  "kit_textures": {
+    "commercial": "res://assets/kenney/commercial/Textures/variation-b.png",
+    "suburban": "res://assets/kenney/suburban/Textures/variation-c.png"
+  },
+  "_roads": "Road pieces chosen by which neighbours are roads. Base orientation of each piece: straight E-W, end open to E, bend W+S, t E+S+W.",
+  "roads": {"straight": "roads/road-straight", "end": "roads/road-end", "bend": "roads/road-bend", "t": "roads/road-intersection", "cross": "roads/road-crossroad", "single": "roads/road-square"},
+  "lot_colors": {
+    "residential": [0.62, 0.62, 0.68],
+    "slums": [0.47, 0.43, 0.4],
+    "farmland": [0.36, 0.5, 0.3],
+    "industrial": [0.52, 0.52, 0.56],
+    "center": [0.68, 0.67, 0.72],
+    "port": [0.5, 0.5, 0.53],
+    "cityhall": [0.7, 0.69, 0.74]
+  },
+  "yard_color": [0.34, 0.5, 0.32],
+  "street_light": {"model": "roads/light-square", "height": 1.25, "light_every": 2, "light_height": 1.15},
+  "decor_scale": 2.0,
+  "decor_by_district": {
+    "residential": {"chance": 0.35, "models": ["suburban/tree-large", "suburban/tree-small", "suburban/planter", "suburban/tree-large"]},
+    "center": {"chance": 0.25, "models": ["suburban/tree-large", "commercial/detail-parasol-a", "commercial/detail-parasol-b", "suburban/planter"]},
+    "slums": {"chance": 0.45, "models": ["roads/dumpster", "roads/construction-barrier", "roads/dumpster", "roads/construction-cone"]},
+    "industrial": {"chance": 0.4, "models": ["industrial/detail-tank", "industrial/shipping-container-a", "industrial/chimney-small", "roads/dumpster", "industrial/shipping-container-c"]},
+    "port": {"chance": 0.45, "models": ["industrial/shipping-container-a", "industrial/shipping-container-b", "industrial/shipping-container-c", "roads/dumpster"]},
+    "farmland": {"chance": 0.45, "models": ["suburban/tree-large", "suburban/tree-small", "suburban/tree-large"]},
+    "cityhall": {"chance": 0.3, "models": ["suburban/tree-large", "suburban/planter"]}
+  },
+  "yard_decor": {"chance": 0.6, "models": ["suburban/tree-large", "suburban/tree-small", "suburban/tree-large", "suburban/planter"]},
+  "_city_houses": "Houses on free lots by district type. 'tiers' swaps the set when residents grow (0 = Рабочие, 1 = Служащие, 2 = Богачи): the city visibly gets richer towards the centre.",
+  "city_houses": {
+    "residential": {"chance": 0.6, "models": ["suburban/building-type-a", "suburban/building-type-b", "suburban/building-type-c", "suburban/building-type-d", "suburban/building-type-e", "suburban/building-type-f", "suburban/building-type-h", "suburban/building-type-i", "suburban/building-type-j", "suburban/building-type-k", "suburban/building-type-l"],
+      "tiers": {"1": {"chance": 0.75, "models": ["suburban/building-type-o", "suburban/building-type-p", "suburban/building-type-r", "suburban/building-type-s", "suburban/building-type-u", "suburban/building-type-t", "suburban/building-type-n", "commercial/building-a", "commercial/building-b", "commercial/building-d"], "props": ["commercial/detail-awning"], "prop_chance": 0.2}}},
+    "center": {"chance": 0.8, "models": ["commercial/building-a", "commercial/building-b", "commercial/building-d", "commercial/building-f", "commercial/building-g", "commercial/building-h", "commercial/building-i", "commercial/building-l", "commercial/building-m"], "props": ["commercial/detail-awning-wide", "commercial/detail-awning"], "prop_chance": 0.4,
+      "tiers": {"2": {"chance": 0.9, "models": ["commercial/building-skyscraper-a", "commercial/building-skyscraper-b", "commercial/building-skyscraper-c", "commercial/building-skyscraper-d", "commercial/building-skyscraper-e", "commercial/building-l", "commercial/building-m", "commercial/building-n", "commercial/building-j"], "props": ["commercial/detail-awning-wide"], "prop_chance": 0.3}}},
+    "slums": {"chance": 0.6, "models": ["commercial/building-a", "commercial/building-b", "commercial/building-c", "commercial/building-d", "commercial/building-h", "suburban/building-type-h", "suburban/building-type-q"], "props": ["commercial/detail-overhang"], "prop_chance": 0.3},
+    "industrial": {"chance": 0.5, "models": ["industrial/building-a", "industrial/building-d", "industrial/building-g", "industrial/building-h", "industrial/building-i", "industrial/building-j", "industrial/building-k", "industrial/building-o", "industrial/building-p", "industrial/building-s", "industrial/building-t"]},
+    "port": {"chance": 0.45, "models": ["industrial/building-s", "industrial/building-k", "industrial/building-p", "industrial/building-j", "industrial/building-o"]},
+    "cityhall": {"chance": 0.6, "models": ["commercial/building-i", "commercial/building-l", "commercial/building-m", "commercial/building-n", "commercial/building-j"],
+      "tiers": {"2": {"chance": 0.75, "models": ["commercial/building-skyscraper-b", "commercial/building-skyscraper-d", "commercial/building-n", "commercial/building-j", "commercial/building-m"]}}},
+    "farmland": {"chance": 0.0, "models": ["suburban/building-type-a"]}
+  },
+  "_farm_fields": "Free lots on the farm belt become fields (crop rows in random colours), with a lone farmhouse or barn now and then: the countryside reads at a glance.",
+  "farm_fields": {"chance": 0.8, "soil": [0.4, 0.3, 0.2], "crops": [[0.86, 0.74, 0.28], [0.55, 0.7, 0.3], [0.45, 0.6, 0.25], [0.74, 0.62, 0.32], [0.62, 0.72, 0.36]], "rows": [3, 5], "height": 0.14, "barn_chance": 0.1, "barns": ["industrial/building-i", "suburban/building-type-a", "suburban/building-type-c", "industrial/water-tower"]},
+  "district_border": {"color": [1.0, 0.96, 0.85, 0.32], "width": 0.09, "height": 0.09},
+  "underworld": {"basement_color": [0.72, 0.38, 1.0], "heat_color": [1.0, 0.22, 0.12], "heat_alpha": 0.3, "police_model": "cars/police", "police_length": 1.05},
+  "truck": {"model": "cars/truck-flat", "length": 1.0, "lane_offset": 0.38, "headlight_energy": 2.5, "headlight_range": 5.0},
+  "traffic": {"count": 40, "speed_tiles_per_sec": 1.6, "models": [
+    {"model": "cars/sedan", "length": 0.95},
+    {"model": "cars/taxi", "length": 1.0},
+    {"model": "cars/van", "length": 1.0},
+    {"model": "cars/suv", "length": 1.0},
+    {"model": "cars/sedan", "length": 0.95},
+    {"model": "cars/police", "length": 1.05},
+    {"model": "cars/delivery", "length": 1.15}
+  ]},
+  "night": {"enabled": true, "window_color": [1.0, 0.72, 0.42], "window_energy": 3.0, "window_on_chance": 0.55, "lamp_color": [1.0, 0.76, 0.48], "lamp_energy": 3.0, "lamp_range": 5.0},
+  "_atmosphere": "Day/night look by hour (keyframes, smoothly blended): sky, ambient, sun or moon, fog = colour of fog and mist, far_fog = how much the horizon fades (the city under the camera always stays clear), haze = thin volumetric air that makes lamp halos, mist = patchy ground mist multiplier, night = 0..1 windows, lamps, headlights.",
+  "atmosphere": {
+    "far_fog": {"begin": 1.15, "end": 3.2},
+    "mist": {"density": 0.15, "scale": 0.012, "patchiness": 0.45, "size": 320, "layers": [0.35, 0.8, 1.4]},
+    "keys": [
+      {"hour": 0, "sky": [0.03, 0.035, 0.06], "ambient": [0.32, 0.38, 0.58], "ambient_energy": 0.6, "sun": [0.55, 0.65, 0.95], "sun_energy": 0.5, "sun_elevation": 45, "fog": [0.07, 0.08, 0.13], "far_fog": 0.95, "haze": 0.012, "mist": 0.6, "night": 1.0},
+      {"hour": 4.5, "sky": [0.04, 0.045, 0.07], "ambient": [0.32, 0.38, 0.58], "ambient_energy": 0.6, "sun": [0.55, 0.65, 0.95], "sun_energy": 0.45, "sun_elevation": 30, "fog": [0.09, 0.1, 0.15], "far_fog": 1.0, "haze": 0.014, "mist": 1.0, "night": 1.0},
+      {"hour": 6.5, "sky": [0.55, 0.52, 0.56], "ambient": [0.62, 0.6, 0.66], "ambient_energy": 0.75, "sun": [1.0, 0.74, 0.55], "sun_energy": 0.8, "sun_elevation": 10, "fog": [0.68, 0.64, 0.66], "far_fog": 1.0, "haze": 0.006, "mist": 1.6, "night": 0.3},
+      {"hour": 8.5, "sky": [0.6, 0.66, 0.74], "ambient": [0.66, 0.68, 0.74], "ambient_energy": 0.8, "sun": [1.0, 0.9, 0.78], "sun_energy": 1.05, "sun_elevation": 26, "fog": [0.68, 0.72, 0.8], "far_fog": 0.8, "haze": 0.002, "mist": 0.8, "night": 0.0},
+      {"hour": 12, "sky": [0.58, 0.68, 0.8], "ambient": [0.68, 0.7, 0.76], "ambient_energy": 0.85, "sun": [1.0, 0.97, 0.92], "sun_energy": 1.3, "sun_elevation": 55, "fog": [0.66, 0.72, 0.82], "far_fog": 0.6, "haze": 0.0, "mist": 0.15, "night": 0.0},
+      {"hour": 16.5, "sky": [0.6, 0.64, 0.72], "ambient": [0.66, 0.66, 0.72], "ambient_energy": 0.8, "sun": [1.0, 0.9, 0.78], "sun_energy": 1.15, "sun_elevation": 30, "fog": [0.66, 0.68, 0.76], "far_fog": 0.65, "haze": 0.001, "mist": 0.25, "night": 0.0},
+      {"hour": 19, "sky": [0.5, 0.3, 0.26], "ambient": [0.6, 0.46, 0.48], "ambient_energy": 0.7, "sun": [1.0, 0.52, 0.3], "sun_energy": 0.9, "sun_elevation": 6, "fog": [0.5, 0.33, 0.3], "far_fog": 0.9, "haze": 0.006, "mist": 0.7, "night": 0.6},
+      {"hour": 21, "sky": [0.03, 0.035, 0.06], "ambient": [0.32, 0.38, 0.58], "ambient_energy": 0.6, "sun": [0.55, 0.65, 0.95], "sun_energy": 0.5, "sun_elevation": 40, "fog": [0.07, 0.08, 0.13], "far_fog": 0.95, "haze": 0.012, "mist": 0.6, "night": 1.0}
+    ]
+  },
+  "water": {"color": [0.06, 0.16, 0.24], "size": 1400},
+  "quay": {"texture": "", "cap_texture": "", "uv_scale": 0.5, "thickness": 0.3, "height": 1.4, "tint": [0.55, 0.55, 0.62]},
+  "piers": {"texture": "", "districts": ["port"], "every": 2, "length": 3.2},
+  "horizon": {"radius": 98, "arcs": [[-160, -95, 34], [-60, 10, 40], [70, 125, 26]], "ships": 3, "lighthouse": [-58, 52],
+    "models": ["commercial/low-detail-building-a", "commercial/low-detail-building-b", "commercial/low-detail-building-c", "commercial/low-detail-building-d", "commercial/low-detail-building-e", "commercial/low-detail-building-f", "commercial/low-detail-building-g", "commercial/low-detail-building-h", "commercial/low-detail-building-i", "commercial/low-detail-building-j", "commercial/low-detail-building-l", "commercial/low-detail-building-m"]},
+  "buildings": {
+    "hq": {
+      "model": "commercial/building-k", "tiles": [2, 1],
+      "props": [{"model": "commercial/detail-awning-wide", "pos": [0.0, -0.95]}]
+    },
+    "warehouse": {
+      "model": "industrial/building-q", "tiles": [2, 2], "offset": [0.0, -0.2],
+      "props": [
+        {"model": "cars/box", "pos": [-1.4, 1.55], "scale": 0.5},
+        {"model": "cars/box", "pos": [-1.0, 1.6], "scale": 0.4, "rot": 30},
+        {"model": "industrial/shipping-container-b", "pos": [1.2, 1.5], "rot": 90}
+      ]
+    },
+    "farm": {
+      "field": {"color": [0.42, 0.31, 0.2], "crop": [0.86, 0.74, 0.28], "rows": 9, "height": 0.22},
+      "tiles": [2, 2],
+      "props": [
+        {"model": "industrial/building-i", "pos": [-1.25, 1.2], "scale": 1.3},
+        {"model": "cars/tractor", "pos": [0.9, 1.45], "scale": 0.28, "rot": 90},
+        {"model": "suburban/tree-large", "pos": [1.7, -1.7]}
+      ]
+    },
+    "cannery": {
+      "model": "industrial/building-e", "tiles": [2, 1],
+      "props": [{"model": "cars/box", "pos": [1.6, -0.75], "scale": 0.45}]
+    },
+    "grocery": {
+      "model": "commercial/building-c", "tiles": [1, 1], "fill": 0.88,
+      "props": [
+        {"model": "commercial/detail-awning-wide", "pos": [-0.2, -0.9]},
+        {"model": "suburban/planter", "pos": [0.65, -0.85], "scale": 1.5}
+      ]
+    },
+    "orchard": {
+      "field": {"color": [0.3, 0.46, 0.24], "crop": [0.34, 0.52, 0.27], "rows": 4, "height": 0.04},
+      "tiles": [2, 2],
+      "props": [
+        {"model": "suburban/tree-large", "pos": [-1.35, -1.35], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [0.0, -1.35], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [1.35, -1.35], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [-1.35, 0.0], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [0.0, 0.0], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [1.35, 0.0], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [-1.35, 1.35], "scale": 2.6},
+        {"model": "suburban/tree-large", "pos": [0.0, 1.35], "scale": 2.6},
+        {"model": "cars/box", "pos": [1.35, 1.35], "scale": 0.5}
+      ]
+    },
+    "bottling": {
+      "model": "industrial/building-r", "tiles": [2, 1]
+    },
+    "tobacco_farm": {
+      "field": {"color": [0.36, 0.27, 0.18], "crop": [0.3, 0.5, 0.2], "rows": 6, "height": 0.36},
+      "tiles": [2, 2],
+      "props": [
+        {"model": "suburban/building-type-m", "pos": [-1.2, 1.25], "scale": 1.1},
+        {"model": "cars/tractor", "pos": [1.0, 1.5], "scale": 0.28, "rot": 90}
+      ]
+    },
+    "cigar_factory": {
+      "model": "industrial/building-m", "tiles": [2, 1],
+      "props": [{"model": "industrial/chimney-medium", "pos": [1.5, 0.4], "scale": 0.8}]
+    },
+    "tobacconist": {
+      "model": "commercial/building-e", "tiles": [1, 1], "fill": 0.86,
+      "props": [{"model": "commercial/detail-awning", "pos": [0.0, -0.85]}]
+    },
+    "diner": {
+      "model": "commercial/building-h", "tiles": [1, 1], "fill": 0.8, "offset": [0.0, 0.15],
+      "props": [
+        {"model": "commercial/detail-awning", "pos": [0.0, -0.75]},
+        {"model": "commercial/detail-parasol-a", "pos": [-0.7, -0.75], "scale": 1.6},
+        {"model": "commercial/detail-parasol-b", "pos": [0.7, -0.75], "scale": 1.6}
+      ]
+    }
+  }
+}

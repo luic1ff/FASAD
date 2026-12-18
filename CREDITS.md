@@ -1,0 +1,12 @@
+# Credits
+
+## 3D models and textures
+
+| Asset | Author | License | Source |
+|---|---|---|---|
+| City Kit (Industrial) (`assets/kenney/industrial/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/city-kit-industrial |
+| City Kit (Commercial) (`assets/kenney/commercial/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/city-kit-commercial |
+| City Kit (Suburban) (`assets/kenney/suburban/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/city-kit-suburban |
+| City Kit (Roads) (`assets/kenney/roads/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/city-kit-roads |
+| Car Kit (`assets/kenney/cars/`) | Kenney | CC0 1.0 | https://kenney.nl/assets/car-kit |
+

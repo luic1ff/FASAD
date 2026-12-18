@@ -1,0 +1,584 @@
+extends RefCounted
+@warning_ignore_start("integer_division")
+# Static city geometry, generated deterministically from data/city_map.json:
+# an island with a ragged coast, a river crossed by a few bridges, organic districts,
+# avenues across the city and streets subdivided per district (dense centre, big farm fields).
+# Server and every client build the same map from the same seed.
+
+const SEA: int = 0
+const LAND: int = 1
+const RIVER: int = 2
+# Building rotation r: the front faces DIRS[r] (tile delta from the building to its road).
+const DIRS: Array[Vector2i] = [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+
+var width: int = 0
+var height: int = 0
+var terrain: PackedByteArray = PackedByteArray()
+var roads: PackedByteArray = PackedByteArray()
+var district_of: PackedInt32Array = PackedInt32Array() # -1 on water
+var district_types: Array[String] = [] # district index -> type id
+var district_names: Array[String] = []
+var district_centers: Array[Vector2i] = []
+var district_sizes: PackedInt32Array = PackedInt32Array()
+var start_tiles: Array[Vector2i] = []
+var bridges: Array[Vector2i] = []
+var avenues_x: Array[int] = []
+var avenues_y: Array[int] = []
+
+var _astar: AStarGrid2D = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _noise: FastNoiseLite = FastNoiseLite.new()
+var _block_of_type: Dictionary = {}
+
+
+func setup(city: Dictionary) -> bool:
+	var size: Array = city.get("size", [])
+	if size.size() != 2:
+		printerr("CityMap: 'size' must be [w, h]")
+		return false
+	width = int(size[0])
+	height = int(size[1])
+	_rng.seed = int(city.get("seed", 1))
+	_noise.seed = int(city.get("seed", 1))
+	_noise.frequency = 1.0
+	_noise.fractal_octaves = 3
+	for type_id in (city.get("district_types", {}) as Dictionary).keys():
+		_block_of_type[str(type_id)] = int((city["district_types"][type_id] as Dictionary).get("block", 4))
+	terrain = PackedByteArray()
+	terrain.resize(width * height)
+	roads = PackedByteArray()
+	roads.resize(width * height)
+	district_of = PackedInt32Array()
+	district_of.resize(width * height)
+	district_of.fill(-1)
+
+	_gen_coast(city)
+	_gen_river(city.get("river", {}))
+	_drop_small_land(int(city.get("min_land_tiles", 30)))
+	if not _gen_districts(city):
+		return false
+	_gen_streets(city)
+	_keep_main_road_network()
+	_compute_district_centers()
+
+	start_tiles.clear()
+	for s_var in city.get("start_positions", []):
+		var near: Array = (s_var as Dictionary).get("near", [])
+		if near.size() != 2:
+			printerr("CityMap: bad start position ", s_var)
+			return false
+		start_tiles.append(nearest_lot(_frac_tile(near)))
+	if start_tiles.is_empty():
+		printerr("CityMap: no start positions")
+		return false
+
+	_astar = AStarGrid2D.new()
+	_astar.region = Rect2i(0, 0, width, height)
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	_astar.default_compute_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
+	_astar.default_estimate_heuristic = AStarGrid2D.HEURISTIC_MANHATTAN
+	_astar.update()
+	for y in range(height):
+		for x in range(width):
+			if not is_road(Vector2i(x, y)):
+				_astar.set_point_solid(Vector2i(x, y), true)
+	return true
+
+
+# ---------------------------------------------------------------- queries
+
+func in_bounds(t: Vector2i) -> bool:
+	return t.x >= 0 and t.y >= 0 and t.x < width and t.y < height
+
+
+func _i(t: Vector2i) -> int:
+	return t.y * width + t.x
+
+
+func terrain_at(t: Vector2i) -> int:
+	return int(terrain[_i(t)]) if in_bounds(t) else SEA
+
+
+func is_land(t: Vector2i) -> bool:
+	return terrain_at(t) == LAND
+
+
+func is_water(t: Vector2i) -> bool:
+	return in_bounds(t) and terrain[_i(t)] != LAND
+
+
+func is_road(t: Vector2i) -> bool:
+	return in_bounds(t) and roads[_i(t)] == 1
+
+
+func is_bridge(t: Vector2i) -> bool:
+	return is_road(t) and terrain[_i(t)] == RIVER
+
+
+func is_lot(t: Vector2i) -> bool:
+	return is_land(t) and roads[_i(t)] == 0
+
+
+# A lot that touches a street (a house can face it); the rest are yards and parks.
+func is_street_lot(t: Vector2i) -> bool:
+	if not is_lot(t):
+		return false
+	for d in DIRS:
+		if is_road(t + d):
+			return true
+	return false
+
+
+func district_count() -> int:
+	return district_types.size()
+
+
+func district_at(t: Vector2i) -> int:
+	return district_of[_i(t)] if in_bounds(t) else -1
+
+
+func district_center(index: int) -> Vector2:
+	return Vector2(district_centers[index])
+
+
+func road_distance(a: Vector2i, b: Vector2i) -> int:
+	return absi(a.x - b.x) + absi(a.y - b.y)
+
+
+func nearest_lot(near: Vector2i) -> Vector2i:
+	var best: Vector2i = near
+	var best_d: int = 1 << 30
+	for y in range(height):
+		for x in range(width):
+			var t: Vector2i = Vector2i(x, y)
+			if is_street_lot(t):
+				var d: int = (t - near).length_squared()
+				if d < best_d:
+					best_d = d
+					best = t
+	return best
+
+
+# ---------------------------------------------------------------- building footprints
+
+# Rect covered by a building of `size` (width along its front, depth) placed at `anchor` with rotation `rot`.
+func footprint(anchor: Vector2i, size: Vector2i, rot: int) -> Rect2i:
+	var s: Vector2i = size if rot % 2 == 0 else Vector2i(size.y, size.x)
+	return Rect2i(anchor - Vector2i((s.x - 1) >> 1, (s.y - 1) >> 1), s)
+
+
+# Road tile in front of the rect's front side (closest to the middle), or (-1, -1).
+func front_access(rect: Rect2i, rot: int) -> Vector2i:
+	var cells: Array[Vector2i] = []
+	match rot:
+		0:
+			for x in range(rect.position.x, rect.end.x):
+				cells.append(Vector2i(x, rect.position.y - 1))
+		2:
+			for x in range(rect.position.x, rect.end.x):
+				cells.append(Vector2i(x, rect.end.y))
+		1:
+			for y in range(rect.position.y, rect.end.y):
+				cells.append(Vector2i(rect.end.x, y))
+		_:
+			for y in range(rect.position.y, rect.end.y):
+				cells.append(Vector2i(rect.position.x - 1, y))
+	var mid: float = float(cells.size() - 1) * 0.5
+	var best: Vector2i = Vector2i(-1, -1)
+	var best_d: float = INF
+	for i in range(cells.size()):
+		if is_road(cells[i]) and absf(float(i) - mid) < best_d:
+			best_d = absf(float(i) - mid)
+			best = cells[i]
+	return best
+
+
+# "" if the ground allows the rect (ignores other buildings and district rules).
+func footprint_block_reason(rect: Rect2i, rot: int) -> String:
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var t: Vector2i = Vector2i(x, y)
+			if is_water(t) or not in_bounds(t):
+				return "здесь вода"
+			if is_road(t):
+				return "здесь дорога"
+	if front_access(rect, rot) == Vector2i(-1, -1):
+		return "фасад должен выходить на улицу"
+	return ""
+
+
+# Path over road tiles, including both ends. Empty if unreachable.
+func find_path(from_tile: Vector2i, to_tile: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if not is_road(from_tile) or not is_road(to_tile):
+		return out
+	if from_tile == to_tile:
+		out.append(from_tile)
+		return out
+	for p in _astar.get_id_path(from_tile, to_tile):
+		out.append(p)
+	return out
+
+
+# ---------------------------------------------------------------- generation
+
+func _frac_tile(f: Array) -> Vector2i:
+	return Vector2i(clampi(roundi(float(f[0]) * float(width)), 0, width - 1), clampi(roundi(float(f[1]) * float(height)), 0, height - 1))
+
+
+func _gen_coast(city: Dictionary) -> void:
+	var coast: Dictionary = city.get("coast", {})
+	var margin: int = int(city.get("margin", 3))
+	var c: Vector2 = Vector2(width, height) * 0.5
+	var r: float = float(coast.get("radius", 0.44)) * float(mini(width, height))
+	var amp: float = float(coast.get("noise", 0.1)) * float(mini(width, height))
+	var freq: float = float(coast.get("noise_freq", 2.5))
+	var stretch_arr: Array = coast.get("stretch", [1.0, 1.0])
+	var stretch: Vector2 = Vector2(float(stretch_arr[0]), float(stretch_arr[1]))
+	for y in range(height):
+		for x in range(width):
+			var p: Vector2 = Vector2(x, y) + Vector2(0.5, 0.5)
+			var d: float = ((p - c) / stretch).length()
+			var n: float = _noise.get_noise_2d(p.x / float(width) * freq, p.y / float(height) * freq)
+			var inside: bool = x >= margin and y >= margin and x < width - margin and y < height - margin
+			terrain[y * width + x] = LAND if inside and d < r + n * amp else SEA
+
+
+func _gen_river(river: Dictionary) -> void:
+	if river.is_empty():
+		return
+	var size: Vector2 = Vector2(width, height)
+	var a: Vector2 = Vector2(float(river["from"][0]), float(river["from"][1])) * size
+	var b: Vector2 = Vector2(float(river["to"][0]), float(river["to"][1])) * size
+	var perp: Vector2 = (b - a).normalized().orthogonal()
+	var half: float = float(river.get("width", 2)) * 0.5
+	var waves: float = float(river.get("meander_waves", 2.0))
+	var amp: float = float(river.get("meander", 3.0))
+	var steps: int = int(a.distance_to(b) * 3.0)
+	for i in range(steps + 1):
+		var t: float = float(i) / float(steps)
+		var p: Vector2 = a.lerp(b, t) + perp * (sin(t * PI * waves) * amp + _noise.get_noise_2d(t * 6.0, 9.7) * amp * 0.5)
+		var ri: int = ceili(half) + 1
+		for dy in range(-ri, ri + 1):
+			for dx in range(-ri, ri + 1):
+				var tile: Vector2i = Vector2i(floori(p.x) + dx, floori(p.y) + dy)
+				if in_bounds(tile) and terrain[_i(tile)] == LAND and (Vector2(tile) + Vector2(0.5, 0.5)).distance_to(p) <= half:
+					terrain[_i(tile)] = RIVER
+
+
+func _drop_small_land(min_tiles: int) -> void:
+	var seen: PackedByteArray = PackedByteArray()
+	seen.resize(width * height)
+	for start in range(width * height):
+		if seen[start] == 1 or terrain[start] != LAND:
+			continue
+		var comp: Array[int] = []
+		var stack: Array[int] = [start]
+		seen[start] = 1
+		while not stack.is_empty():
+			var i: int = stack.pop_back()
+			comp.append(i)
+			for n in _neighbors_i(i):
+				if seen[n] == 0 and terrain[n] == LAND:
+					seen[n] = 1
+					stack.append(n)
+		if comp.size() < min_tiles:
+			for i2 in comp:
+				terrain[i2] = SEA
+
+
+func _neighbors_i(i: int) -> Array[int]:
+	var out: Array[int] = []
+	var x: int = i % width
+	var y: int = i / width
+	if x > 0:
+		out.append(i - 1)
+	if x < width - 1:
+		out.append(i + 1)
+	if y > 0:
+		out.append(i - width)
+	if y < height - 1:
+		out.append(i + width)
+	return out
+
+
+# Districts grow from their seeds over land (never across water); noisy step costs make borders organic.
+func _gen_districts(city: Dictionary) -> bool:
+	district_types.clear()
+	district_names.clear()
+	var warp: float = float(city.get("district_warp", 1.0))
+	var cost: PackedFloat32Array = PackedFloat32Array()
+	cost.resize(width * height)
+	cost.fill(INF)
+	var heap: Array = [] # [cost, index]
+	var seeds: Array[Vector2i] = []
+	for d_var in city.get("districts", []):
+		var d: Dictionary = d_var
+		district_types.append(str(d["type"]))
+		district_names.append(str(d.get("name", "")))
+		var at: Array = d.get("at", [0.5, 0.5])
+		var seed_tile: Vector2i = _nearest_land(_frac_tile(at))
+		seeds.append(seed_tile)
+		var si: int = _i(seed_tile)
+		if cost[si] > 0.0:
+			cost[si] = 0.0
+			district_of[si] = district_types.size() - 1
+			_heap_push(heap, [0.0, si])
+	while not heap.is_empty():
+		var top: Array = _heap_pop(heap)
+		var c: float = float(top[0])
+		var i: int = int(top[1])
+		if c > cost[i]:
+			continue
+		for n in _neighbors_i(i):
+			if terrain[n] != LAND:
+				continue
+			var nx: float = float(n % width)
+			var ny: float = float(n / width)
+			var step: float = 1.0 + (_noise.get_noise_2d(nx * 0.13, ny * 0.13) + 1.0) * warp
+			if c + step < cost[n]:
+				cost[n] = c + step
+				district_of[n] = district_of[i]
+				_heap_push(heap, [c + step, n])
+	# Land no seed could reach (cut off by water): nearest seed as the crow flies.
+	for i2 in range(width * height):
+		if terrain[i2] == LAND and district_of[i2] < 0:
+			var p: Vector2i = Vector2i(i2 % width, i2 / width)
+			var best: int = 0
+			for s in range(seeds.size()):
+				if (seeds[s] - p).length_squared() < (seeds[best] - p).length_squared():
+					best = s
+			district_of[i2] = best
+	district_sizes = PackedInt32Array()
+	district_sizes.resize(district_types.size())
+	for i3 in range(width * height):
+		if district_of[i3] >= 0:
+			district_sizes[district_of[i3]] += 1
+	for k in range(district_sizes.size()):
+		if district_sizes[k] == 0:
+			printerr("CityMap: district '%s' got no land" % district_names[k])
+			return false
+	return true
+
+
+func _nearest_land(near: Vector2i) -> Vector2i:
+	if is_land(near):
+		return near
+	for r in range(1, maxi(width, height)):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r and is_land(near + Vector2i(dx, dy)):
+					return near + Vector2i(dx, dy)
+	return near
+
+
+func _heap_push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i: int = heap.size() - 1
+	while i > 0:
+		var parent: int = (i - 1) >> 1
+		if float(heap[parent][0]) <= float(heap[i][0]):
+			break
+		var tmp: Array = heap[parent]
+		heap[parent] = heap[i]
+		heap[i] = tmp
+		i = parent
+
+
+func _heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Array = heap.pop_back()
+	if heap.is_empty():
+		return top
+	heap[0] = last
+	var i: int = 0
+	while true:
+		var l: int = i * 2 + 1
+		var r: int = l + 1
+		var m: int = i
+		if l < heap.size() and float(heap[l][0]) < float(heap[m][0]):
+			m = l
+		if r < heap.size() and float(heap[r][0]) < float(heap[m][0]):
+			m = r
+		if m == i:
+			break
+		var tmp: Array = heap[m]
+		heap[m] = heap[i]
+		heap[i] = tmp
+		i = m
+	return top
+
+
+# Avenues cut the whole city; each superblock is then split by streets until its blocks
+# fit the district's "block" size. Every split street runs wall to wall, so all streets join.
+func _gen_streets(city: Dictionary) -> void:
+	var spacing: Array = city.get("avenue_spacing", [10, 14])
+	avenues_x = _avenue_lines(width, int(spacing[0]), int(spacing[1]))
+	avenues_y = _avenue_lines(height, int(spacing[0]), int(spacing[1]))
+	for x in avenues_x:
+		for y in range(height):
+			_mark_road(Vector2i(x, y))
+	for y2 in avenues_y:
+		for x2 in range(width):
+			_mark_road(Vector2i(x2, y2))
+	_gen_bridges(int(city.get("bridge_every", 2)), int(city.get("max_bridge_length", 4)))
+	var xs: Array[int] = [-1]
+	xs.append_array(avenues_x)
+	xs.append(width)
+	var ys: Array[int] = [-1]
+	ys.append_array(avenues_y)
+	ys.append(height)
+	for iy in range(ys.size() - 1):
+		for ix in range(xs.size() - 1):
+			_split_block(Rect2i(xs[ix] + 1, ys[iy] + 1, xs[ix + 1] - xs[ix] - 1, ys[iy + 1] - ys[iy] - 1), 0)
+
+
+func _avenue_lines(extent: int, lo: int, hi: int) -> Array[int]:
+	var out: Array[int] = []
+	var pos: int = _rng.randi_range(lo / 2, lo)
+	while pos < extent - 3:
+		out.append(pos)
+		pos += _rng.randi_range(lo, hi)
+	return out
+
+
+func _mark_road(t: Vector2i) -> void:
+	if is_land(t):
+		roads[_i(t)] = 1
+
+
+# Every bridge_every-th place where an avenue meets the river gets a bridge: few crossings, worth fighting for.
+func _gen_bridges(every: int, max_len: int) -> void:
+	bridges.clear()
+	var crossings: Array = [] # Array of Array[Vector2i]
+	for x in avenues_x:
+		var run: Array[Vector2i] = []
+		for y in range(height):
+			var t: Vector2i = Vector2i(x, y)
+			if terrain_at(t) == RIVER:
+				run.append(t)
+			else:
+				if not run.is_empty() and is_land(t) and is_land(run[0] - Vector2i(0, 1)):
+					crossings.append(run)
+				run = []
+	for y2 in avenues_y:
+		var run2: Array[Vector2i] = []
+		for x2 in range(width):
+			var t2: Vector2i = Vector2i(x2, y2)
+			if terrain_at(t2) == RIVER:
+				run2.append(t2)
+			else:
+				if not run2.is_empty() and is_land(t2) and is_land(run2[0] - Vector2i(1, 0)):
+					crossings.append(run2)
+				run2 = []
+	crossings.sort_custom(func(a: Array, b: Array) -> bool: return (a[0] as Vector2i).x < (b[0] as Vector2i).x)
+	var n: int = 0
+	for c_var in crossings:
+		var c: Array = c_var
+		if c.size() > max_len:
+			continue
+		if n % maxi(1, every) == 0:
+			for t3 in c:
+				roads[_i(t3)] = 1
+				bridges.append(t3)
+		n += 1
+
+
+func _split_block(rect: Rect2i, depth: int) -> void:
+	if rect.size.x <= 0 or rect.size.y <= 0 or depth > 8:
+		return
+	var limit: int = _block_limit(rect)
+	if limit <= 0:
+		return
+	var split_x: bool = rect.size.x > limit and (rect.size.x >= rect.size.y or rect.size.y <= limit)
+	var split_y: bool = not split_x and rect.size.y > limit
+	if split_x and rect.size.x >= 5:
+		var cut: int = rect.position.x + _cut_offset(rect.size.x)
+		for y in range(rect.position.y, rect.end.y):
+			_mark_road(Vector2i(cut, y))
+		_split_block(Rect2i(rect.position.x, rect.position.y, cut - rect.position.x, rect.size.y), depth + 1)
+		_split_block(Rect2i(cut + 1, rect.position.y, rect.end.x - cut - 1, rect.size.y), depth + 1)
+	elif split_y and rect.size.y >= 5:
+		var cut2: int = rect.position.y + _cut_offset(rect.size.y)
+		for x in range(rect.position.x, rect.end.x):
+			_mark_road(Vector2i(x, cut2))
+		_split_block(Rect2i(rect.position.x, rect.position.y, rect.size.x, cut2 - rect.position.y), depth + 1)
+		_split_block(Rect2i(rect.position.x, cut2 + 1, rect.size.x, rect.end.y - cut2 - 1), depth + 1)
+
+
+# Where to cut a run of `n` lots: near the middle, both sides at least 2 lots.
+func _cut_offset(n: int) -> int:
+	var lo: int = maxi(2, n / 2 - n / 4)
+	var hi: int = mini(n - 3, n / 2 + n / 4)
+	return _rng.randi_range(lo, maxi(lo, hi))
+
+
+# Block size of the district that owns most of the rect's land; 0 if the rect is all water.
+func _block_limit(rect: Rect2i) -> int:
+	var counts: Dictionary = {}
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var d: int = district_at(Vector2i(x, y))
+			if d >= 0:
+				counts[d] = int(counts.get(d, 0)) + 1
+	var best: int = -1
+	for d_var in counts.keys():
+		if best < 0 or int(counts[d_var]) > int(counts[best]):
+			best = int(d_var)
+	if best < 0:
+		return 0
+	return int(_block_of_type.get(district_types[best], 4))
+
+
+# Streets cut off by the coast or the river become lots again: trucks must reach every road.
+func _keep_main_road_network() -> void:
+	var comp_of: PackedInt32Array = PackedInt32Array()
+	comp_of.resize(width * height)
+	comp_of.fill(-1)
+	var sizes: Array[int] = []
+	for start in range(width * height):
+		if roads[start] == 0 or comp_of[start] >= 0:
+			continue
+		var id: int = sizes.size()
+		var count: int = 0
+		var stack: Array[int] = [start]
+		comp_of[start] = id
+		while not stack.is_empty():
+			var i: int = stack.pop_back()
+			count += 1
+			for n in _neighbors_i(i):
+				if roads[n] == 1 and comp_of[n] < 0:
+					comp_of[n] = id
+					stack.append(n)
+		sizes.append(count)
+	var main: int = 0
+	for k in range(sizes.size()):
+		if sizes[k] > sizes[main]:
+			main = k
+	for i2 in range(width * height):
+		if roads[i2] == 1 and comp_of[i2] != main:
+			roads[i2] = 0
+			if terrain[i2] == RIVER:
+				bridges.erase(Vector2i(i2 % width, i2 / width))
+
+
+func _compute_district_centers() -> void:
+	district_centers.clear()
+	var sums: Array[Vector2] = []
+	for _k in range(district_types.size()):
+		sums.append(Vector2.ZERO)
+	for i in range(width * height):
+		if district_of[i] >= 0:
+			sums[district_of[i]] += Vector2(i % width, i / width)
+	for k in range(district_types.size()):
+		var mean: Vector2 = sums[k] / float(maxi(1, district_sizes[k]))
+		# The mean of a crescent can fall outside it: use the district's own tile nearest to it.
+		var best: Vector2i = Vector2i(roundi(mean.x), roundi(mean.y))
+		var best_d: float = INF
+		for i2 in range(width * height):
+			if district_of[i2] == k:
+				var d: float = Vector2(i2 % width, i2 / width).distance_squared_to(mean)
+				if d < best_d:
+					best_d = d
+					best = Vector2i(i2 % width, i2 / width)
+		district_centers.append(best)

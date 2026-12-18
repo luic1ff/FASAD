@@ -1,94 +1,135 @@
 extends RefCounted
+# Per-viewer snapshot. Only basic Variant types (Dictionary, Array, int, float, String, bool).
+#
+# Public: districts (census, residents' tier and needs), every street building's type/owner/tile,
+# every truck's position (trucks are seen on the street).
+# Private (viewer's own only): money and dirty money, stats, events, building stock/status/staff,
+# basements, laundering, truck cargo, influence, heat and police cases per district.
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
+const TickEngine = preload("res://src/sim/tick_engine.gd")
 
-# Keys allowed in a rival's block. Anything else is a fog-of-war leak.
-const RIVAL_KEYS: Array[String] = ["player_id", "top_grid", "visible_vents"]
-
-static func build_snapshot(state: WorldStateScript, player_id: int) -> Dictionary:
-	var snapshot: Dictionary = {}
-	snapshot["tick_number"] = state.tick_number
-	snapshot["inspector_active"] = state.inspector_active
-	snapshot["inspector_timer"] = state.inspector_timer
-	snapshot["inspector_target_player"] = state.inspector_target_player
-	snapshot["match_over"] = state.match_over
-	snapshot["winner_player_id"] = state.winner_player_id
-	snapshot["match_end_reason"] = state.match_end_reason
-	snapshot["match_remaining_ticks"] = state.match_remaining_ticks
-	snapshot["max_failed_audits"] = int(state.balance_data.get("max_failed_audits", 3))
-	snapshot["target_total_capital"] = int(state.balance_data.get("target_total_capital", 12000))
-	snapshot["visible_steam_levels"] = _steam_level_count(state)
-	# shared_pipe_pressure is NOT sent: it is fed only by sabotage and reveals rival dirty spending.
-
-	var players_snap: Array = []
-	for i in range(state.players.size()):
-		var p: WorldStateScript.PlayerState = state.players[i]
-		var p_snap: Dictionary = {}
-		p_snap["player_id"] = p.player_id
-		p_snap["top_grid"] = _deep_copy_grid(p.top_grid)
-		p_snap["visible_vents"] = _visible_vents(state, p)
-
-		if i == player_id:
-			p_snap["legal_money"] = p.legal_money
-			p_snap["dirty_money"] = p.dirty_money
-			p_snap["suspicion"] = p.suspicion
-			p_snap["steam_pressure"] = p.steam_pressure
-			p_snap["alibi_total"] = p.alibi_total
-			p_snap["failed_audits"] = p.failed_audits
-			p_snap["bottom_grid"] = _deep_copy_grid(p.bottom_grid)
-			p_snap["valve_states"] = _valve_states_to_array(p)
-			p_snap["disabled_buildings"] = _dict_keys_as_strings(p.disabled_buildings)
-			p_snap["sealed_buildings"] = _dict_keys_as_strings(p.sealed_buildings)
-
-		players_snap.append(p_snap)
-
-	snapshot["players"] = players_snap
-	return snapshot
+# Keys allowed in another player's entries. Anything else is a fog-of-war leak.
+const PUBLIC_PLAYER_KEYS: Array[String] = ["player_id", "active"]
+const PUBLIC_BUILDING_KEYS: Array[String] = ["id", "type", "x", "y", "w", "h", "rot", "owner"]
+const PUBLIC_TRUCK_KEYS: Array[String] = ["id", "owner", "x", "y"]
+# District keys: public census + the viewer's own my_* standing. Never another player's influence, jobs, heat or case.
+const DISTRICT_KEYS: Array[String] = [
+	"index", "pop", "base_pop", "wealth", "land_price", "demand_per_min", "satisfaction", "labor", "employed", "wage",
+	"tier", "max_tier", "start_tier", "tier_progress", "basic", "luxury", "next_basic",
+	"my_influence", "my_jobs", "mine", "my_heat", "my_case",
+]
 
 
-static func _steam_level_count(state: WorldStateScript) -> int:
-	return maxi(1, int(state.balance_data.get("fog_visible_steam_levels", 3)))
+static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
+	var snap: Dictionary = {}
+	snap["tick"] = state.tick_number
+	snap["tick_rate"] = state.data.tick_rate
+	snap["viewer"] = viewer
 
+	var players: Array = []
+	for p in state.players:
+		var e: Dictionary = {"player_id": p.player_id, "active": p.active}
+		if p.player_id == viewer:
+			e["money"] = p.money
+			e["dirty"] = p.dirty
+			e["income_min"] = roundi(state.stat_last_minute(p.player_id, "sales"))
+			e["upkeep_min"] = roundi(state.stat_last_minute(p.player_id, "upkeep"))
+			e["wages_min"] = roundi(state.stat_last_minute(p.player_id, "wages"))
+			e["construction_min"] = roundi(state.stat_last_minute(p.player_id, "construction"))
+			e["dirty_min"] = roundi(state.stat_last_minute(p.player_id, "dirty"))
+			e["laundered_min"] = roundi(state.stat_last_minute(p.player_id, "laundered"))
+			e["trucks_total"] = state.trucks_of(p.player_id)
+			e["events"] = p.events.duplicate(true)
+			e["hq_id"] = p.hq_id
+		players.append(e)
+	snap["players"] = players
 
-# Public plume per vent_shaft, quantized to a few levels so the exact
-# steam_pressure of the rival cannot be reconstructed from the snapshot.
-static func _visible_vents(state: WorldStateScript, p: WorldStateScript.PlayerState) -> Array:
-	var vents: Array = []
-	var max_pressure: float = maxf(0.001, float(state.balance_data.get("max_steam_pressure", 100.0)))
-	var levels: int = _steam_level_count(state)
-	var ratio: float = clampf(p.steam_pressure / max_pressure, 0.0, 1.0)
-	var level: int = clampi(ceili(ratio * float(levels)), 0, levels)
-	for y in range(p.top_grid.size()):
-		var row: Array = p.top_grid[y]
-		for x in range(row.size()):
-			if str(row[x]) != "vent_shaft":
-				continue
-			var vent_level: int = level if state.is_building_active(p, "top", x, y) else 0
-			vents.append({"x": x, "y": y, "level": vent_level})
-	return vents
+	var phase: String = state.day_phase()
+	snap["hour"] = snappedf(state.clock_hour(), 0.01)
+	snap["day"] = state.day_number()
+	snap["phase"] = phase
+	snap["day_length_min"] = state.data.bal_f("day_length_min")
+	var districts: Array = []
+	var cases: Array = []
+	for d in state.districts:
+		var demand: Dictionary = {}
+		var satisfaction: Dictionary = {}
+		var needs: Array[String] = state.district_needs(d)
+		for good in needs:
+			demand[good] = TickEngine.demand_per_min(state, d, good, phase)
+			satisfaction[good] = d.satisfaction(good)
+		var next_basic: Array[String] = []
+		if d.tier < d.max_tier:
+			for g in state.data.tier_basic(d.tier + 1):
+				if not state.data.tier_basic(d.tier).has(g):
+					next_basic.append(g)
+		var de: Dictionary = {
+			"index": d.index, "pop": roundi(d.pop), "base_pop": roundi(d.base_pop), "wealth": snappedf(d.wealth, 0.01),
+			"land_price": d.land_price, "demand_per_min": demand, "satisfaction": satisfaction,
+			"labor": d.labor, "employed": d.employed, "wage": d.wage,
+			"tier": d.tier, "max_tier": d.max_tier, "start_tier": d.start_tier, "tier_progress": snappedf(d.tier_progress, 0.01),
+			"basic": state.data.tier_basic(d.tier), "luxury": state.data.tier_luxury(d.tier), "next_basic": next_basic,
+		}
+		if viewer >= 0 and viewer < d.influence.size(): # only your own standing; rivals' stays hidden
+			de["my_influence"] = snappedf(d.influence[viewer], 0.1)
+			de["my_jobs"] = d.jobs[viewer]
+			de["mine"] = d.controller == viewer
+			de["my_heat"] = snappedf(d.heat[viewer], 0.1)
+			de["my_case"] = {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer]}
+			if d.case_stage[viewer] != WorldStateScript.CASE_NONE:
+				cases.append({"district": d.index, "stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer], "heat": snappedf(d.heat[viewer], 0.1)})
+		districts.append(de)
+	snap["districts"] = districts
+	if viewer >= 0 and viewer < players.size():
+		(players[viewer] as Dictionary)["cases"] = cases
 
+	var buildings: Array = []
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.is_basement() and b.owner != viewer:
+			continue # a cellar is invisible to everyone but its owner
+		var e: Dictionary = {"id": b.id, "type": b.type_id, "x": b.tile.x, "y": b.tile.y, "w": b.size.x, "h": b.size.y, "rot": b.rot, "owner": b.owner}
+		if b.owner == viewer:
+			e["stock"] = b.stock.duplicate()
+			e["incoming"] = b.reserved_in.duplicate()
+			e["status"] = b.status
+			e["status_good"] = b.status_good
+			e["issue"] = b.logistics_issue
+			e["issue_good"] = b.issue_good
+			e["paused"] = b.paused
+			e["running"] = b.running
+			e["progress"] = b.progress
+			e["sold_total"] = b.sold_total
+			e["staff"] = b.staff
+			e["workers"] = state.data.workers_of(b.type_id)
+			e["wage_min"] = snappedf(b.wage_per_min, 0.1)
+			if b.is_basement():
+				e["layer"] = "basement"
+				e["host"] = b.host_id
+			else:
+				e["basement"] = b.basement_id
+				e["launder"] = b.launder
+				e["launder_limit"] = roundi(b.launder_limit)
+				e["launder_rate"] = roundi(b.launder_rate)
+				e["revenue_min"] = roundi(b.revenue_rate)
+				e["sealed"] = maxi(0, ceili(float(b.sealed_until - state.tick_number) / float(state.data.tick_rate)))
+		buildings.append(e)
+	snap["buildings"] = buildings
 
-static func _valve_states_to_array(p: WorldStateScript.PlayerState) -> Array:
-	var out: Array = []
-	for pos_var in p.valve_states.keys():
-		var pos: Vector2i = pos_var
-		var v_state: Dictionary = p.valve_states[pos_var]
-		out.append({"x": pos.x, "y": pos.y, "open": bool(v_state.get("open", true))})
-	return out
-
-
-static func _dict_keys_as_strings(dict: Dictionary) -> Array:
-	var out: Array = []
-	for k in dict.keys():
-		out.append(str(k))
-	return out
-
-
-static func _deep_copy_grid(grid: Array) -> Array:
-	var copy: Array = []
-	for row in grid:
-		var new_row: Array = []
-		for cell in row:
-			new_row.append(str(cell))
-		copy.append(new_row)
-	return copy
+	var trucks: Array = []
+	var idle: int = 0
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		var e: Dictionary = {"id": t.id, "owner": t.owner, "x": t.pos.x, "y": t.pos.y}
+		if t.owner == viewer:
+			e["phase"] = t.phase
+			e["good"] = t.good
+			e["cargo"] = t.cargo
+			if t.is_idle():
+				idle += 1
+		trucks.append(e)
+	snap["trucks"] = trucks
+	if viewer >= 0 and viewer < players.size():
+		(players[viewer] as Dictionary)["trucks_idle"] = idle
+	return snap

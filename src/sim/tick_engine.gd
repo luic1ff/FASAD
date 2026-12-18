@@ -1,150 +1,228 @@
 extends RefCounted
+# One fixed simulation step. Order: stats window, production, sales, trucks, upkeep, then once a
+# second people (hiring, wages, influence), residents (growth, tiers) and the underworld
+# (laundering, heat, police).
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
+const GameDataScript = preload("res://src/sim/game_data.gd")
+const Logistics = preload("res://src/sim/logistics.gd")
+const Society = preload("res://src/sim/society.gd")
+const Population = preload("res://src/sim/population.gd")
+const Underworld = preload("res://src/sim/underworld.gd")
+
 
 static func tick(state: WorldStateScript) -> void:
-	if state.match_over or state.players.is_empty():
-		return
 	state.tick_number += 1
-	state.purge_expired_seals()
+	state.roll_stat_window()
+	_production(state)
+	_sales(state)
+	if state.tick_number % state.data.bal_i("dispatch_interval_ticks") == 0:
+		Logistics.dispatch(state)
+	Logistics.move_trucks(state)
+	_upkeep(state)
+	if state.tick_number % state.data.tick_rate == 0:
+		Society.update(state)
+		Population.update(state)
+		Underworld.update(state)
 
-	var damping: float = float(state.balance_data.get("steam_damping_factor", 0.95))
-	var max_pressure: float = float(state.balance_data.get("max_steam_pressure", 100.0))
-	var max_suspicion: float = float(state.balance_data.get("max_suspicion", 100.0))
-	var threshold: float = float(state.balance_data.get("audit_suspicion_threshold", 80.0))
-	var fine: int = roundi(float(state.balance_data.get("audit_fine_legal", 300)))
-	var reset_suspicion: float = float(state.balance_data.get("audit_suspicion_reset", 20.0))
 
-	for p_var in state.players:
-		var p: WorldStateScript.PlayerState = p_var
-		_process_player_buildings(state, p)
+# 0..1: how much of its crew a building has. Buildings that need nobody always work at full speed.
+static func staff_ratio(state: WorldStateScript, b: WorldStateScript.BuildingState) -> float:
+	var need: int = state.data.workers_of(b.type_id)
+	return 1.0 if need <= 0 else float(b.staff) / float(need)
 
-		var steam_gen: float = 0.0
-		var steam_exhaust: float = 0.0
-		var alibi_total: float = 0.0
-		var suspicion_reduction_total: float = 0.0
 
-		for y in range(p.bottom_grid.size()):
-			var row: Array = p.bottom_grid[y]
-			for x in range(row.size()):
-				var b_id: String = str(row[x])
-				if b_id != "" and state.buildings_data.has(b_id) and state.is_building_active(p, "bottom", x, y):
-					var b_def: Dictionary = state.buildings_data[b_id]
-					if b_def.has("steam_generation"):
-						steam_gen += float(b_def["steam_generation"])
-
-		for y in range(p.top_grid.size()):
-			var row: Array = p.top_grid[y]
-			for x in range(row.size()):
-				var b_id: String = str(row[x])
-				if b_id != "" and state.buildings_data.has(b_id) and state.is_building_active(p, "top", x, y):
-					var b_def: Dictionary = state.buildings_data[b_id]
-					if b_def.has("steam_exhaust"):
-						steam_exhaust += float(b_def["steam_exhaust"])
-					if b_def.has("alibi_gain"):
-						alibi_total += float(b_def["alibi_gain"])
-					if b_def.has("suspicion_reduction"):
-						suspicion_reduction_total += float(b_def["suspicion_reduction"])
-
-		p.alibi_total = alibi_total
-		p.steam_pressure = p.steam_pressure * damping + steam_gen - steam_exhaust
-		if not is_finite(p.steam_pressure):
-			p.steam_pressure = 0.0
-		p.steam_pressure = clampf(p.steam_pressure, 0.0, max_pressure)
-
-		var net_steam_exposure: float = maxf(0.0, p.steam_pressure - alibi_total)
-		var susp_gain: float = net_steam_exposure * float(state.balance_data.get("suspicion_gain_rate", 0.1))
-		p.suspicion += susp_gain - suspicion_reduction_total
-		if not is_finite(p.suspicion):
-			p.suspicion = 0.0
-		p.suspicion = clampf(p.suspicion, 0.0, max_suspicion)
-
-	state.inspector_timer -= 1
-	if state.inspector_timer <= 0:
-		state.inspector_timer = maxi(1, int(state.balance_data.get("inspector_interval_ticks", 60)))
-		state.inspector_active = true
-		state.inspector_target_player = (state.inspector_target_player + 1) % state.players.size()
-
-		var audited_player: WorldStateScript.PlayerState = state.players[state.inspector_target_player]
-		if audited_player.suspicion >= threshold:
-			audited_player.legal_money = maxi(0, audited_player.legal_money - fine)
-			audited_player.suspicion = reset_suspicion
-			audited_player.failed_audits += 1
-
-	_evaluate_match_end(state)
-
-static func _evaluate_match_end(state: WorldStateScript) -> void:
-	if state.players.size() < 2:
-		return
-	var p0: WorldStateScript.PlayerState = state.players[0]
-	var p1: WorldStateScript.PlayerState = state.players[1]
-	var max_audits: int = int(state.balance_data.get("max_failed_audits", 3))
-	var target_cap: int = int(state.balance_data.get("target_total_capital", 12000))
-
-	if p0.failed_audits >= max_audits or p1.failed_audits >= max_audits:
-		state.match_over = true
-		state.match_end_reason = "audit_limit"
-		if p0.failed_audits >= max_audits and p1.failed_audits >= max_audits:
-			state.winner_player_id = -1
-		elif p0.failed_audits >= max_audits:
-			state.winner_player_id = 1
+static func _production(state: WorldStateScript) -> void:
+	var data: GameDataScript = state.data
+	var no_customer_ticks: int = data.seconds_to_ticks(data.bal_f("no_customers_sec"))
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		var def: Dictionary = data.building_def(b.type_id)
+		if state.is_sealed(b):
+			b.status = "sealed"
+			b.status_good = ""
+			continue
+		if b.paused:
+			b.status = "paused"
+			b.status_good = ""
+			continue
+		if def.has("recipe"):
+			_run_recipe(state, b, def)
+		elif def.has("sells"):
+			_shop_status(state, b, def, no_customer_ticks)
 		else:
-			state.winner_player_id = 0
+			b.status = "ok"
+			b.status_good = ""
+
+
+static func _run_recipe(state: WorldStateScript, b: WorldStateScript.BuildingState, def: Dictionary) -> void:
+	var data: GameDataScript = state.data
+	var recipe: Dictionary = def["recipe"]
+	var inputs: Dictionary = recipe.get("inputs", {})
+	var outputs: Dictionary = recipe.get("outputs", {})
+	var storage: int = data.storage_of(b.type_id)
+	var crew: float = staff_ratio(state, b)
+	if b.running:
+		if crew <= 0.0:
+			b.status = "no_workers"
+			b.status_good = ""
+			return
+		b.progress += crew # half a crew works half as fast
+		if b.progress >= float(data.seconds_to_ticks(float(recipe["cycle_sec"]))):
+			for good in outputs.keys():
+				b.stock[good] = mini(storage, b.stock_of(good) + roundi(float(outputs[good])))
+			b.running = false
+			b.progress = 0.0
+	if b.running:
+		b.status = "ok"
+		b.status_good = ""
 		return
-
-	var cap0: int = p0.legal_money + p0.dirty_money
-	var cap1: int = p1.legal_money + p1.dirty_money
-	if cap0 >= target_cap or cap1 >= target_cap:
-		state.match_over = true
-		state.match_end_reason = "target_capital"
-		if cap0 > cap1:
-			state.winner_player_id = 0
-		elif cap1 > cap0:
-			state.winner_player_id = 1
-		else:
-			state.winner_player_id = -1
+	for good in inputs.keys():
+		if b.stock_of(good) < roundi(float(inputs[good])):
+			b.status = "no_input"
+			b.status_good = str(good)
+			return
+	var sells: Array = def.get("sells", [])
+	for good in outputs.keys():
+		if b.stock_of(good) + roundi(float(outputs[good])) > storage:
+			b.status = "no_customers" if sells.has(good) else "output_full"
+			b.status_good = str(good)
+			return
+	if crew <= 0.0:
+		b.status = "no_workers"
+		b.status_good = ""
 		return
+	for good in inputs.keys():
+		b.stock[good] = b.stock_of(good) - roundi(float(inputs[good]))
+	b.running = true
+	b.progress = 0.0
+	b.status = "ok"
+	b.status_good = ""
 
-	state.match_remaining_ticks = maxi(0, state.match_remaining_ticks - 1)
-	if state.match_remaining_ticks <= 0:
-		state.match_over = true
-		state.match_end_reason = "time_up"
-		if cap0 > cap1:
-			state.winner_player_id = 0
-		elif cap1 > cap0:
-			state.winner_player_id = 1
-		else:
-			state.winner_player_id = -1
 
-static func _process_player_buildings(state: WorldStateScript, p: WorldStateScript.PlayerState) -> void:
-	for layer_name in ["top", "bottom"]:
-		var grid: Array = p.top_grid if layer_name == "top" else p.bottom_grid
-		for y in range(grid.size()):
-			var row: Array = grid[y]
-			for x in range(row.size()):
-				var b_id: String = str(row[x])
-				if b_id == "" or not state.buildings_data.has(b_id):
-					continue
-				var b_def: Dictionary = state.buildings_data[b_id]
-				# Upkeep is paid even while switched off or sealed.
-				var upkeep: Dictionary = b_def.get("upkeep", {})
-				for currency in upkeep.keys():
-					var amt: int = roundi(float(upkeep[currency]))
-					if currency == "legal_money":
-						p.legal_money = maxi(0, p.legal_money - amt)
-					elif currency == "dirty_money":
-						p.dirty_money = maxi(0, p.dirty_money - amt)
+static func _shop_status(state: WorldStateScript, b: WorldStateScript.BuildingState, def: Dictionary, no_customer_ticks: int) -> void:
+	var needs: Array[String] = state.district_needs(state.districts[b.district])
+	for good_var in def.get("sells", []):
+		var good: String = str(good_var)
+		if not needs.has(good): # e.g. cigars among workers: nobody here buys them (yet)
+			b.status = "not_needed"
+			b.status_good = good
+			return
+		if b.stock_of(good) <= 0:
+			b.status = "no_input"
+			b.status_good = good
+			return
+		if staff_ratio(state, b) <= 0.0:
+			b.status = "no_workers"
+			b.status_good = ""
+			return
+		if state.tick_number - b.last_sale_tick > no_customer_ticks:
+			b.status = "no_customers"
+			b.status_good = good
+			return
+	b.status = "ok"
+	b.status_good = ""
 
-				if not state.is_building_active(p, layer_name, x, y):
-					continue
-				if b_def.has("recipe_id"):
-					var r_id: String = str(b_def["recipe_id"])
-					if state.recipes_data.has(r_id):
-						var r_def: Dictionary = state.recipes_data[r_id]
-						var outputs: Dictionary = r_def.get("outputs", {})
-						for out_curr in outputs.keys():
-							var out_amt: int = roundi(float(outputs[out_curr]))
-							if out_curr == "legal_money":
-								p.legal_money += out_amt
-							elif out_curr == "dirty_money":
-								p.dirty_money += out_amt
+
+# Residents buy only in their own district and only what their tier needs; demand is split evenly
+# between shops that have stock. Contraband pays dirty money and leaves heat behind.
+static func _sales(state: WorldStateScript) -> void:
+	var data: GameDataScript = state.data
+	var decay: float = exp(-1.0 / (data.bal_f("satisfaction_window_sec") * float(data.tick_rate)))
+	var burst_cap: float = data.bal_f("sales_burst_cap")
+	var price_exp: float = data.bal_f("price_wealth_exp")
+
+	# district index -> good -> Array of shops with stock
+	var shops: Dictionary = {}
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.paused or state.is_sealed(b):
+			continue
+		for good_var in data.building_def(b.type_id).get("sells", []):
+			var good: String = str(good_var)
+			if b.stock_of(good) <= 0:
+				continue
+			if not shops.has(b.district):
+				shops[b.district] = {}
+			var per_good: Dictionary = shops[b.district]
+			if not per_good.has(good):
+				per_good[good] = []
+			(per_good[good] as Array).append(b)
+
+	var phase: String = state.day_phase()
+	var heat_phase: float = float((data.balance.get("heat_phase", {}) as Dictionary).get(phase, 1.0))
+	for d in state.districts:
+		for p in range(d.sales_acc.size()):
+			d.sales_acc[p] *= decay
+		var needs: Array[String] = state.district_needs(d)
+		for good in data.consumer_goods:
+			var demand: float = demand_per_tick(state, d, good, phase) if needs.has(good) else 0.0
+			var sold: int = 0
+			var sellers: Array = (shops.get(d.index, {}) as Dictionary).get(good, [])
+			if demand > 0.0 and not sellers.is_empty():
+				var price: int = price_of(state, d, good)
+				var illegal: bool = data.is_illegal(good)
+				var share: float = demand / float(sellers.size())
+				for s_var in sellers:
+					var s: WorldStateScript.BuildingState = s_var
+					var acc: float = minf(burst_cap, float(s.sale_accum.get(good, 0.0)) + share * staff_ratio(state, s))
+					var heat_per_sale: float = float(data.building_def(s.type_id).get("heat_per_sale", 0.0)) * d.police * heat_phase
+					while acc >= 1.0 and s.stock_of(good) > 0:
+						acc -= 1.0
+						s.stock[good] = s.stock_of(good) - 1
+						s.last_sale_tick = state.tick_number
+						s.sold_total += 1
+						sold += 1
+						d.sales_acc[s.owner] += 1.0
+						if illegal:
+							state.players[s.owner].dirty += price
+							state.add_stat(s.owner, "dirty", float(price))
+							d.heat[s.owner] = minf(100.0, d.heat[s.owner] + heat_per_sale)
+						else:
+							state.players[s.owner].money += price
+							state.add_stat(s.owner, "sales", float(price))
+							s.revenue_sec += float(price)
+					s.sale_accum[good] = acc
+			d.demand_acc[good] = float(d.demand_acc.get(good, 0.0)) * decay + demand
+			d.supply_acc[good] = float(d.supply_acc.get(good, 0.0)) * decay + float(sold)
+
+
+static func demand_per_min(state: WorldStateScript, d: WorldStateScript.DistrictState, good: String, phase: String) -> float:
+	var g: Dictionary = state.data.goods[good]
+	return d.pop / 1000.0 * float(g["demand_per_1000_per_min"]) * pow(d.wealth, float(g["wealth_demand_exp"])) * state.data.demand_factor(good, phase)
+
+
+static func demand_per_tick(state: WorldStateScript, d: WorldStateScript.DistrictState, good: String, phase: String) -> float:
+	return state.data.per_min_to_per_tick(demand_per_min(state, d, good, phase))
+
+
+static func price_of(state: WorldStateScript, d: WorldStateScript.DistrictState, good: String) -> int:
+	return maxi(1, roundi(float(state.data.goods[good]["base_price"]) * pow(d.wealth, state.data.bal_f("price_wealth_exp"))))
+
+
+static func _upkeep(state: WorldStateScript) -> void:
+	var data: GameDataScript = state.data
+	var paused_factor: float = data.bal_f("paused_upkeep_factor")
+	var per_player: Array[float] = []
+	per_player.resize(state.players.size())
+	per_player.fill(0.0)
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		var per_min: float = float(data.building_def(b.type_id).get("upkeep_per_min", 0.0))
+		if b.paused:
+			per_min *= paused_factor
+		per_player[b.owner] += data.per_min_to_per_tick(per_min)
+	var truck_tick: float = data.per_min_to_per_tick(data.bal_f("truck_upkeep_per_min"))
+	for t_var in state.trucks.values():
+		per_player[(t_var as WorldStateScript.TruckState).owner] += truck_tick
+	for p in state.players:
+		if not p.active:
+			continue
+		p.upkeep_debt += per_player[p.player_id]
+		var whole: int = floori(p.upkeep_debt)
+		if whole > 0:
+			p.upkeep_debt -= float(whole)
+			p.money -= whole
+			state.add_stat(p.player_id, "upkeep", float(whole))
+
+

@@ -1,31 +1,63 @@
 extends Node3D
+# City camera: WASD/arrows or right-drag to pan, wheel to zoom,
+# hold the wheel (middle button) and drag to turn and tilt, Q/E to turn in steps.
 
 @export var fov: float = 22.0
-@export var pan_speed: float = 22.0
-@export var rmb_pan_sensitivity: float = 0.045
-@export var zoom_step: float = 3.0
-@export var min_zoom: float = 18.0
-@export var max_zoom: float = 140.0
-@export var default_zoom: float = 108.0
+@export var pan_speed: float = 0.45 # screen-relative: fraction of zoom distance per second
+@export var rmb_pan_sensitivity: float = 0.0012 # per pixel, scaled by zoom
+@export var zoom_factor: float = 1.12
+@export var min_zoom: float = 14.0
+@export var max_zoom: float = 260.0
+@export var default_zoom: float = 55.0
 @export var zoom_lerp_speed: float = 10.0
-@export var bounds_min: Vector2 = Vector2(-35.0, -25.0)
-@export var bounds_max: Vector2 = Vector2(35.0, 25.0)
+@export var bounds_min: Vector2 = Vector2(-50.0, -50.0)
+@export var bounds_max: Vector2 = Vector2(50.0, 50.0)
+@export var rotate_sensitivity: float = 0.3 # degrees per pixel
+@export var min_pitch: float = -80.0
+@export var max_pitch: float = -18.0
+@export var key_turn_step: float = 45.0
 
 @onready var _camera: Camera3D = $Camera3D
 
-var _target_zoom: float = 108.0
-var _current_zoom: float = 108.0
-var _target_y: float = 0.0
+var _target_zoom: float = 55.0
+var _current_zoom: float = 55.0
 var _is_rmb_dragging: bool = false
+var _rmb_drag_distance: float = 0.0
+var _is_mmb_rotating: bool = false
+var _target_yaw: float = 30.0
+var _yaw: float = 30.0
+var _target_pitch: float = -50.0
+var _pitch: float = -50.0
 
 
 func _ready() -> void:
-	rotation_degrees = Vector3(-42.0, 25.0, 0.0)
+	rotation_degrees = Vector3(_pitch, _yaw, 0.0)
 	_target_zoom = clampf(default_zoom, min_zoom, max_zoom)
 	_current_zoom = _target_zoom
-	if _camera != null:
-		_camera.fov = clampf(fov, 20.0, 25.0)
-		_camera.position = Vector3(0.0, 0.0, _current_zoom)
+	_camera.current = true
+	_camera.fov = fov
+	_camera.position = Vector3(0.0, 0.0, _current_zoom)
+
+
+func get_camera() -> Camera3D:
+	return _camera
+
+
+func set_bounds(min_xz: Vector2, max_xz: Vector2) -> void:
+	bounds_min = min_xz
+	bounds_max = max_xz
+	_clamp_position()
+
+
+func focus_on(world_pos: Vector3) -> void:
+	global_position.x = world_pos.x
+	global_position.z = world_pos.z
+	_clamp_position()
+
+
+# True if the last right-button press turned into a drag (so it should not count as a click).
+func rmb_was_drag() -> bool:
+	return _rmb_drag_distance > 6.0
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -33,49 +65,59 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_is_rmb_dragging = mb.pressed
+			if mb.pressed:
+				_rmb_drag_distance = 0.0
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_is_mmb_rotating = mb.pressed
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_target_zoom = clampf(_target_zoom - zoom_step, min_zoom, max_zoom)
+			_target_zoom = clampf(_target_zoom / zoom_factor, min_zoom, max_zoom)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_target_zoom = clampf(_target_zoom + zoom_step, min_zoom, max_zoom)
+			_target_zoom = clampf(_target_zoom * zoom_factor, min_zoom, max_zoom)
+	elif event is InputEventMouseMotion and _is_mmb_rotating:
+		var rel: Vector2 = (event as InputEventMouseMotion).relative
+		_target_yaw -= rel.x * rotate_sensitivity
+		_target_pitch = clampf(_target_pitch - rel.y * rotate_sensitivity * 0.6, min_pitch, max_pitch)
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and not _text_field_focused():
+		var k: Key = (event as InputEventKey).keycode
+		if k == KEY_Q:
+			_target_yaw += key_turn_step
+		elif k == KEY_E:
+			_target_yaw -= key_turn_step
 	elif event is InputEventMouseMotion and _is_rmb_dragging:
 		var mm: InputEventMouseMotion = event
-		var zoom_scale: float = _current_zoom / 38.0
-		var right_vec: Vector3 = _horizontal_right()
-		var forward_vec: Vector3 = _horizontal_forward()
-		var delta_world: Vector3 = (-right_vec * mm.relative.x + forward_vec * mm.relative.y) * rmb_pan_sensitivity * zoom_scale
-		global_position += delta_world
+		_rmb_drag_distance += mm.relative.length()
+		var pan_scale: float = _current_zoom * rmb_pan_sensitivity
+		global_position += (-_horizontal_right() * mm.relative.x - _horizontal_forward() * mm.relative.y) * pan_scale
 		_clamp_position()
 
 
 func _process(delta: float) -> void:
 	var input_dir: Vector2 = Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		input_dir.y -= 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		input_dir.y += 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		input_dir.x -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		input_dir.x += 1.0
-
+	if not _text_field_focused():
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			input_dir.y -= 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			input_dir.y += 1.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			input_dir.x -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			input_dir.x += 1.0
 	if input_dir != Vector2.ZERO:
 		input_dir = input_dir.normalized()
 		var move_vec: Vector3 = _horizontal_right() * input_dir.x + _horizontal_forward() * input_dir.y
-		global_position += move_vec * pan_speed * delta
+		global_position += move_vec * _current_zoom * pan_speed * delta
 		_clamp_position()
 
 	_current_zoom = lerpf(_current_zoom, _target_zoom, clampf(zoom_lerp_speed * delta, 0.0, 1.0))
-	global_position.y = lerpf(global_position.y, _target_y, clampf(zoom_lerp_speed * delta, 0.0, 1.0))
-	if _camera != null:
-		_camera.position = Vector3(0.0, 0.0, _current_zoom)
+	var rk: float = clampf(12.0 * delta, 0.0, 1.0)
+	_yaw = lerpf(_yaw, _target_yaw, rk)
+	_pitch = lerpf(_pitch, _target_pitch, rk)
+	rotation_degrees = Vector3(_pitch, _yaw, 0.0)
+	_camera.position = Vector3(0.0, 0.0, _current_zoom)
 
 
-func get_camera() -> Camera3D:
-	return _camera
-
-
-func set_target_layer_y(layer_y: float) -> void:
-	_target_y = layer_y
+func _text_field_focused() -> bool:
+	return get_viewport().gui_get_focus_owner() is LineEdit
 
 
 func _horizontal_right() -> Vector3:

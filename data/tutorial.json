@@ -1,0 +1,73 @@
+{
+  "_comment": "Starter goals shown top-left. Conditions: build {building, count}, sold {good, count}, net_income {value}, influence {value}, tier_growth {value}, dirty {value}, laundered_min {value}, money {value}. 'focus' = district type to show, 'select' = building put in hand by the Show button, 'open' = select one of your buildings of these types (basements are built from its panel).",
+  "goals": [
+    {
+      "title": "Кукуруза",
+      "text": "Город растёт кольцами: в центре богачи, вокруг жилые кварталы, а фермы — на окраинах, у берега (зелёные поля). Постройте ферму там.",
+      "condition": {"type": "build", "building": "farm", "count": 1},
+      "focus": "farmland", "select": "farm"
+    },
+    {
+      "title": "Завод",
+      "text": "Ферма даёт кукурузу, но люди едят консервы. Поставьте консервный завод — на фермах или в промзоне. Грузовик сам повезёт урожай.",
+      "condition": {"type": "build", "building": "cannery", "count": 1},
+      "focus": "industrial", "select": "cannery"
+    },
+    {
+      "title": "Лавка",
+      "text": "Откройте бакалею там, где живут люди. Кликните по любому дому — увидите, чего хотят жители и насколько это закрыто.",
+      "condition": {"type": "build", "building": "grocery", "count": 1},
+      "focus": "residential", "select": "grocery"
+    },
+    {
+      "title": "Первая выручка",
+      "text": "Следите за грузовиками: кукуруза → завод → консервы → бакалея. Над бакалеей всплывут первые доллары.",
+      "condition": {"type": "sold", "good": "canned", "count": 20}
+    },
+    {
+      "title": "В плюс",
+      "text": "Здания стоят денег, рабочим нужно платить. Добейтесь, чтобы продажи были больше расходов (верхняя панель). Утром консервы берут лучше, ночью почти не берут — держите запас.",
+      "condition": {"type": "net_income", "value": 40}
+    },
+    {
+      "title": "Служащие",
+      "text": "Закройте потребность района в консервах на 75% — жители вырастут до служащих: богаче, больше, и захотят газировку. Чем ближе к центру, тем выше могут вырасти люди.",
+      "condition": {"type": "tier_growth", "value": 1},
+      "focus": "residential"
+    },
+    {
+      "title": "Газировка",
+      "text": "Служащим нужна газировка: сад (фермы) → разливочный завод → закусочная в их районе. Рабочие её не берут.",
+      "condition": {"type": "build", "building": "diner", "count": 1},
+      "focus": "farmland", "select": "orchard"
+    },
+    {
+      "title": "Свой район",
+      "text": "Влияние в районе растёт от ваших рабочих мест, лавок и продаж. Наберите 50% — район станет вашим, земля там подешевеет.",
+      "condition": {"type": "influence", "value": 50}
+    },
+    {
+      "title": "Подвал",
+      "text": "Сухой закон, а пьют все: самогон — роскошь любого района. Кликните по своей ферме или заводу → «Подвал» и спрячьте самогонный куб. Кукуруза пойдёт в него, а не в консервы.",
+      "condition": {"type": "build", "building": "still", "count": 1},
+      "open": ["farm", "cannery", "bottling", "warehouse"]
+    },
+    {
+      "title": "Спикизи",
+      "text": "Под бакалеей или закусочной откройте спикизи — подпольный бар. Пьют вечером и ночью и платят грязными деньгами.",
+      "condition": {"type": "dirty", "value": 100},
+      "open": ["grocery", "diner", "tobacconist"]
+    },
+    {
+      "title": "Отмывание",
+      "text": "Грязными не заплатить за стройку и зарплаты. Включите в лавке «Отмывание»: она покажет их как выручку. Отмыть можно не больше, чем лавка правдоподобно зарабатывает — нужно больше легального бизнеса.",
+      "condition": {"type": "laundered_min", "value": 40},
+      "open": ["grocery", "diner", "tobacconist"]
+    },
+    {
+      "title": "Не попадитесь",
+      "text": "Tab — подполье: жар по районам. Самогон, бары и ночные грузовики оставляют следы; в трущобах копы слепы, у мэрии — нет. Пришёл инспектор — остановите подвал или дайте взятку. Накопите $15 000.",
+      "condition": {"type": "money", "value": 15000}
+    }
+  ]
+}

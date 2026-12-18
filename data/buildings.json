@@ -1,68 +1,114 @@
 {
-  "bakery": {
-    "id": "bakery",
-    "name": "Bakery",
-    "layer": "top",
-    "cost": {"legal_money": 150},
-    "upkeep": {"legal_money": 10},
-    "alibi_gain": 12,
-    "alibi_radius": 2,
-    "launder_rate": 15,
-    "launder_fee": 0.25,
-    "launder_radius": 2,
-    "suspicion_reduction": 2.0,
-    "description": "Legal storefront providing alibi and laundering dirty money nearby."
+  "_comment": "layer 'basement' = hidden under one of your own buildings listed in 'hosts'. Only the owner sees it. launder_base_per_min = how much dirty money a shop can pass off as takings per minute (times district wealth, plus its real takings).",
+  "hq": {
+    "name": "Контора", "buildable": false, "demolishable": false, "size": [2, 1],
+    "cost": 0, "upkeep_per_min": 0, "storage": 30, "storage_all": true,
+    "color": [0.55, 0.45, 0.35], "height": 1.6, "allowed_district_types": [],
+    "description": "Ваш штаб: гараж грузовиков и небольшой склад."
   },
-  "jazz_club": {
-    "id": "jazz_club",
-    "name": "Jazz Club",
-    "layer": "top",
-    "cost": {"legal_money": 500},
-    "upkeep": {"legal_money": 40},
-    "alibi_gain": 30,
-    "alibi_radius": 3,
-    "launder_rate": 40,
-    "launder_fee": 0.15,
-    "launder_radius": 3,
-    "suspicion_reduction": 8.0,
-    "description": "High-end venue that provides wide alibi and high-volume laundering."
+  "warehouse": {
+    "short": "Склад",
+    "name": "Склад", "size": [2, 2], "workers": 2, "cost": 200, "upkeep_per_min": 5, "storage": 40, "storage_all": true,
+    "color": [0.5, 0.42, 0.3], "height": 1.0,
+    "allowed_district_types": ["slums", "industrial", "farmland", "port"],
+    "description": "Принимает излишки с производств и отдаёт их тем, кому нужно. Запрещённое не хранит."
   },
-  "vent_shaft": {
-    "id": "vent_shaft",
-    "name": "Ventilation Shaft",
-    "layer": "top",
-    "cost": {"legal_money": 100},
-    "upkeep": {"legal_money": 5},
-    "steam_exhaust": 10.0,
-    "description": "Exhausts underground steam to the surface."
+  "farm": {
+    "short": "Кукуруза",
+    "name": "Ферма", "size": [2, 2], "workers": 4, "cost": 250, "upkeep_per_min": 15, "storage": 16,
+    "recipe": {"inputs": {}, "outputs": {"corn": 4}, "cycle_sec": 20},
+    "color": [0.85, 0.75, 0.3], "height": 0.5,
+    "allowed_district_types": ["farmland"],
+    "description": "Выращивает кукурузу. Только на фермах за городом."
+  },
+  "orchard": {
+    "short": "Сад",
+    "name": "Сад", "size": [2, 2], "workers": 3, "cost": 250, "upkeep_per_min": 15, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"fruit": 3}, "cycle_sec": 20},
+    "color": [0.4, 0.7, 0.3], "height": 0.7,
+    "allowed_district_types": ["farmland"],
+    "description": "Даёт фрукты. Только на фермах за городом."
+  },
+  "tobacco_farm": {
+    "short": "Табак",
+    "name": "Табачная плантация", "size": [2, 2], "workers": 4, "cost": 300, "upkeep_per_min": 18, "storage": 12,
+    "recipe": {"inputs": {}, "outputs": {"tobacco": 3}, "cycle_sec": 20},
+    "color": [0.45, 0.55, 0.25], "height": 0.6,
+    "allowed_district_types": ["farmland"],
+    "description": "Растит табак для сигар. Только на фермах за городом."
+  },
+  "cannery": {
+    "short": "Консервы",
+    "name": "Консервный завод", "size": [2, 1], "workers": 5, "cost": 450, "upkeep_per_min": 35, "storage": 16,
+    "recipe": {"inputs": {"corn": 4}, "outputs": {"canned": 8}, "cycle_sec": 10},
+    "color": [0.9, 0.9, 0.85], "height": 1.8,
+    "allowed_district_types": ["farmland", "industrial", "port"],
+    "description": "Закатывает кукурузу в консервы. Один завод тянет две фермы."
+  },
+  "bottling": {
+    "short": "Розлив",
+    "name": "Разливочный завод", "size": [2, 1], "workers": 5, "cost": 500, "upkeep_per_min": 35, "storage": 16,
+    "recipe": {"inputs": {"fruit": 3}, "outputs": {"soda": 3}, "cycle_sec": 10},
+    "color": [0.4, 0.6, 0.85], "height": 1.5,
+    "allowed_district_types": ["industrial", "port", "farmland"],
+    "description": "Разливает газировку из фруктов. Один завод тянет два сада."
+  },
+  "cigar_factory": {
+    "short": "Сигары",
+    "name": "Сигарная фабрика", "size": [2, 1], "workers": 6, "cost": 650, "upkeep_per_min": 40, "storage": 12,
+    "recipe": {"inputs": {"tobacco": 3}, "outputs": {"cigars": 3}, "cycle_sec": 12},
+    "color": [0.55, 0.35, 0.25], "height": 1.6,
+    "allowed_district_types": ["industrial", "port"],
+    "description": "Скручивает сигары из табака. Сигары курят только богачи в центре."
+  },
+  "grocery": {
+    "short": "Бакалея",
+    "name": "Бакалея", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 20, "storage": 20,
+    "sells": ["canned"], "launder_base_per_min": 30,
+    "color": [0.8, 0.5, 0.3], "height": 1.2,
+    "allowed_district_types": ["residential", "slums", "center", "cityhall", "port", "industrial"],
+    "description": "Продаёт консервы жителям своего района."
+  },
+  "diner": {
+    "short": "Закусочная",
+    "name": "Закусочная", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 20, "storage": 20,
+    "sells": ["soda"], "launder_base_per_min": 45,
+    "color": [0.85, 0.3, 0.35], "height": 1.0,
+    "allowed_district_types": ["residential", "slums", "center", "cityhall", "port", "industrial"],
+    "description": "Продаёт газировку. Её пьют служащие и богачи."
+  },
+  "tobacconist": {
+    "short": "Табачная",
+    "name": "Табачная лавка", "size": [1, 1], "workers": 2, "cost": 450, "upkeep_per_min": 25, "storage": 16,
+    "sells": ["cigars"], "launder_base_per_min": 70,
+    "color": [0.6, 0.4, 0.25], "height": 1.2,
+    "allowed_district_types": ["residential", "center", "cityhall"],
+    "description": "Продаёт сигары богачам. Дорогой товар — удобно отмывать."
   },
   "still": {
-    "id": "still",
-    "name": "Moonshine Still",
-    "layer": "bottom",
-    "cost": {"dirty_money": 200},
-    "upkeep": {"dirty_money": 15},
-    "steam_generation": 15.0,
-    "still_vent_radius": 3,
-    "recipe_id": "moonshine_production",
-    "description": "Underground still producing dirty money at the cost of high steam pressure."
+    "short": "Куб",
+    "name": "Самогонный куб", "layer": "basement", "buildable": false, "size": [1, 1],
+    "hosts": ["farm", "cannery", "bottling", "warehouse"],
+    "workers": 2, "cost": 400, "upkeep_per_min": 10, "storage": 12, "heat_per_min": 6.0,
+    "recipe": {"inputs": {"corn": 4}, "outputs": {"moonshine": 4}, "cycle_sec": 12},
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Гонит самогон из кукурузы. Пахнет: днём соседи замечают больше, чем ночью."
+  },
+  "speakeasy": {
+    "short": "Спикизи",
+    "name": "Спикизи", "layer": "basement", "buildable": false, "size": [1, 1],
+    "hosts": ["grocery", "diner", "tobacconist"],
+    "workers": 2, "cost": 500, "upkeep_per_min": 15, "storage": 16, "heat_per_sale": 0.6,
+    "sells": ["moonshine"],
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Подпольный бар под лавкой. Самогон берут вечером и ночью, платят грязными."
   },
   "stash": {
-    "id": "stash",
-    "name": "Smuggler's Stash",
-    "layer": "bottom",
-    "cost": {"dirty_money": 100},
-    "upkeep": {"dirty_money": 5},
-    "capacity": 500,
-    "description": "Storage buffer for dirty money and hiding evidence."
-  },
-  "valve": {
-    "id": "valve",
-    "name": "Pipe Valve",
-    "layer": "bottom",
-    "cost": {"dirty_money": 150},
-    "upkeep": {"dirty_money": 10},
-    "steam_transfer_capacity": 20.0,
-    "description": "Junction valve in the shared pipe network to redirect steam to rival player's district."
+    "short": "Тайник",
+    "name": "Тайник", "layer": "basement", "buildable": false, "size": [1, 1],
+    "hosts": ["warehouse", "hq"],
+    "workers": 0, "cost": 250, "upkeep_per_min": 5, "storage": 30, "stores": ["moonshine"],
+    "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
+    "description": "Прячет самогон, пока бары не готовы его принять."
   }
 }
