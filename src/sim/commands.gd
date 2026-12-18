@@ -45,6 +45,12 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 			return _cmd_move_building(state, pid, cmd)
 		"realize_blueprints":
 			return _cmd_realize_blueprints(state, pid, cmd)
+		"set_trade":
+			return _cmd_set_trade(state, pid, cmd)
+		"set_route":
+			return _cmd_set_route(state, pid, cmd)
+		"plant_crate":
+			return _cmd_plant_crate(state, pid, cmd)
 		_:
 			return _no("unknown action")
 
@@ -418,6 +424,8 @@ static func _cmd_dig(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dict
 static func under_build_reason(state: WorldStateScript, pid: int, type_id: String, tile: Vector2i, rot: int) -> String:
 	if not state.data.is_basement(type_id):
 		return "это строится не под землёй"
+	if not state.data.under_rooms().has(type_id):
+		return "в этом режиме такое помещение не построить"
 	var reason: String = state.unlock_block_reason(pid, type_id)
 	if reason != "":
 		return reason
@@ -469,6 +477,79 @@ static func _cmd_burn_under(state: WorldStateScript, pid: int, cmd: Dictionary) 
 	if b == null:
 		return _no("здесь нет вашего подвала")
 	state.remove_building(b.id)
+	return {"ok": true}
+
+
+# «Регионы»: put a good on sale at your trade post (keep = units to leave in your storehouses), or
+# take it off sale (keep < 0).
+static func _cmd_set_trade(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var b: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
+	if b == null or not bool(state.data.building_def(b.type_id).get("trader", false)):
+		return _no("здесь нет вашего торгового поста")
+	var good: String = _str_arg(cmd, "good")
+	if not state.market.has(good):
+		return _no("торговец это не покупает")
+	var keep: int = _int_arg(cmd, "keep", -1)
+	if keep < 0:
+		b.trade.erase(good)
+	else:
+		b.trade[good] = mini(keep, 9999)
+	return {"ok": true}
+
+
+# «Регионы»: a standing route from one of your storehouses (x, y) to another (x2, y2): trucks keep the
+# destination at `target` units of `good`. target <= 0 removes the route.
+static func _cmd_set_route(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	if not state.is_regions():
+		return _no("маршруты есть только в «Регионах»")
+	var src: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
+	var dst: WorldStateScript.BuildingState = state.building_at(Vector2i(_int_arg(cmd, "x2", -1), _int_arg(cmd, "y2", -1)))
+	if src == null or dst == null or dst.owner != pid or src.id == dst.id:
+		return _no("маршрут идёт между двумя вашими складами")
+	if not bool(state.data.building_def(src.type_id).get("storage_all", false)) or not bool(state.data.building_def(dst.type_id).get("storage_all", false)):
+		return _no("маршрут идёт между двумя вашими складами")
+	var good: String = _str_arg(cmd, "good")
+	if not state.data.goods.has(good) or state.data.is_illegal(good):
+		return _no("такой товар не возят")
+	var target: int = mini(_int_arg(cmd, "target", 0), state.data.storage_of(dst.type_id))
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	for i in range(p.routes.size()):
+		var r: Dictionary = p.routes[i]
+		if int(r["src"]) == src.id and int(r["dst"]) == dst.id and str(r["good"]) == good:
+			if target <= 0:
+				p.routes.remove_at(i)
+			else:
+				r["target"] = target
+			return {"ok": true}
+	if target <= 0:
+		return _no("такого маршрута нет")
+	if p.routes.size() >= state.data.reg_i("routes_max"):
+		return _no("не больше %d маршрутов" % state.data.reg_i("routes_max"))
+	p.routes.append({"src": src.id, "dst": dst.id, "good": good, "target": target, "issue": ""})
+	return {"ok": true}
+
+
+# «Регионы»: an anonymous crate of booze in a rival's building. Dirty money only; the victim's heat in
+# that region jumps, nobody is told who did it.
+static func _cmd_plant_crate(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	var cfg: Dictionary = state.data.reg_dict("crate")
+	if cfg.is_empty():
+		return _no("подбросить ящик можно только в «Регионах»")
+	var b: WorldStateScript.BuildingState = state.building_at(_tile_arg(cmd))
+	if b == null or b.blueprint or b.owner == pid or b.owner < 0:
+		return _no("подбросить можно только в чужое здание")
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	if state.tick_number < p.crate_ready_tick:
+		return _no("следующий ящик через %d с" % ceili(float(p.crate_ready_tick - state.tick_number) / float(state.data.tick_rate)))
+	var cost: int = int(cfg.get("cost", 300))
+	if p.dirty < cost:
+		return _no("нужно $%d грязными" % cost)
+	p.dirty -= cost
+	p.crate_ready_tick = state.tick_number + state.data.tick_rate * int(cfg.get("cooldown_sec", 240))
+	var d: WorldStateScript.DistrictState = state.districts[b.district]
+	Underworld.add_heat(d, b.owner, float(cfg.get("heat", 40)), "crate")
+	state.push_event(b.owner, "crate", {"district": d.name, "building": b.type_id, "x": b.tile.x, "y": b.tile.y})
+	state.push_event(pid, "crate_planted", {"district": d.name, "building": b.type_id})
 	return {"ok": true}
 
 

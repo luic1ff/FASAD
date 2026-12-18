@@ -788,7 +788,7 @@ func _refresh_goals() -> void:
 	if goal.has("under"):
 		_goal_show_btn.text = "Выбрать инструмент под землёй"
 	elif goal.has("open"):
-		_goal_show_btn.text = "Открыть лавку"
+		_goal_show_btn.text = "Открыть магазин"
 	elif goal.has("select"):
 		_goal_show_btn.text = "Найти участок"
 	else:
@@ -818,7 +818,7 @@ func _on_goal_show() -> void:
 	_view.call("set_underground", false)
 	if goal.has("open"):
 		if not _focus_own(goal["open"]):
-			_push_message("Сначала откройте бакалею, закусочную или табачную лавку.", GOLD, true)
+			_push_message("Сначала откройте продуктовый, закусочную или табачный магазин.", GOLD, true)
 		return
 	if goal.has("select"):
 		var site: Dictionary = _view.call("find_site", str(goal["select"]), hq)
@@ -1285,7 +1285,7 @@ func _refresh_cards() -> void:
 
 func _toggle_tool(key: String) -> void:
 	if key != "dig" and _data.unlock_tier(key) > int(_view.call("my_player").get("unlocked_tier", 1)):
-		_push_message("Нужна лавка в районе с жителями «%s»." % _tier_name(_data.unlock_tier(key) - 1), GOLD, true)
+		_push_message("Нужен магазин в районе с жителями «%s»." % _tier_name(_data.unlock_tier(key) - 1), GOLD, true)
 		return
 	if key == "dig":
 		_view.call("set_mode", "select" if _view.get("mode") == "dig" else "dig", "")
@@ -1750,7 +1750,7 @@ func _refresh() -> void:
 	var dirty: int = int(me.get("dirty", 0))
 	_dirty_column.visible = dirty > 0 or int(me.get("dirty_min", 0)) > 0 or _is_under()
 	_dirty_lbl.text = "$ %s" % _brief_money(dirty)
-	_dirty_lbl.tooltip_text = "В подполье $%s. За минуту поступило $%d, отмыто $%d.\nИми платят за туннели, цеха и взятки. На стройку наверху — только отмытые: включите «Отмывание» в лавке." % [_fmt_money(dirty), int(me.get("dirty_min", 0)), int(me.get("laundered_min", 0))]
+	_dirty_lbl.tooltip_text = "В подполье $%s. За минуту поступило $%d, отмыто $%d.\nИми платят за туннели, цеха и взятки. На стройку наверху — только отмытые: включите «Отмывание» в магазине." % [_fmt_money(dirty), int(me.get("dirty_min", 0)), int(me.get("laundered_min", 0))]
 	var income: int = int(me.get("income_min", 0))
 	var upkeep: int = int(me.get("upkeep_min", 0))
 	var wages: int = int(me.get("wages_min", 0))
@@ -1977,7 +1977,7 @@ func _show_district(index: int) -> void:
 
 
 func _heat_tooltip() -> String:
-	return "Жар — сколько копы о вас знают в этом районе. Растёт от работающих самогонных кубов, продаж в спикизи, грузовиков с самогоном и отмывания сверх меры; ночью полиция видит меньше. Остывает сам.\n%d — слухи, %d — проверка, %d — обыск." % [roundi(_data.bal_f("case_rumor_heat")), roundi(_data.bal_f("case_check_heat")), roundi(_data.bal_f("case_warrant_heat"))]
+	return "Жар — сколько копы о вас знают в этом районе. Растёт от работающих самогонных аппаратов, продаж в подпольных барах, грузовиков с самогоном и отмывания сверх меры; ночью полиция видит меньше. Остывает сам.\n%d — слухи, %d — проверка, %d — обыск." % [roundi(_data.bal_f("case_rumor_heat")), roundi(_data.bal_f("case_check_heat")), roundi(_data.bal_f("case_warrant_heat"))]
 
 
 # What the police are doing in a district, and what you can do about it.
@@ -2134,7 +2134,7 @@ func _launder_ui(b: Dictionary) -> void:
 	_ui_text("Безопасный предел $%d/мин · выручка $%d/мин\nСейчас $%d/мин · комиссия %d%%" % [limit, int(b.get("revenue_min", 0)), int(b.get("launder_rate", 0)), roundi(_data.bal_f("launder_fee") * 100.0)])
 	_ui_buttons([
 		{"text": "Выкл", "pressed": level == 0, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 0})},
-		{"text": "В пределах", "pressed": level == 1, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 1}), "tooltip": "Безопасно: не больше, чем лавка правдоподобно зарабатывает"},
+		{"text": "В пределах", "pressed": level == 1, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 1}), "tooltip": "Безопасно: не больше, чем магазин правдоподобно зарабатывает"},
 		{"text": "×%.0f (жар!)" % _data.bal_f("launder_over_factor"), "pressed": level == 2, "cb": func() -> void: _submit("set_launder", {"x": tile.x, "y": tile.y, "level": 2}), "color": HEAT_COLOR, "tooltip": "Быстрее, но каждый лишний доллар поднимает жар в районе"},
 	])
 
@@ -2189,14 +2189,14 @@ func _status_text(b: Dictionary, def: Dictionary) -> String:
 			if issue == "no_trucks":
 				why2 = "нет свободных грузовиков"
 			elif _data.is_illegal(good):
-				why2 = "нужен спикизи или тайник (на легальный склад не повезут)"
+				why2 = "нужен подпольный бар или тайник (на легальный склад не повезут)"
 			return "[color=#ffb060]Склад забит: %s[/color] — %s" % [_good_name(good), why2]
 		"no_workers":
 			return "[color=#ff8a7a]Нет рабочих[/color] — рядом некого нанять. Стройте ближе к жилым районам и трущобам"
 		"no_customers":
-			return "[color=#ffd070]Нет покупателей[/color] — район насыщен «%s». Стройте лавки в других районах" % _good_name(good)
+			return "[color=#ffd070]Нет покупателей[/color] — район насыщен «%s». Стройте магазины в других районах" % _good_name(good)
 		"not_needed":
-			return "[color=#ffd070]Здешним жителям «%s» не нужно[/color] — их уровень ещё не тот. Откройте лавку там, где этого хотят (кликните по домам)" % _good_name(good)
+			return "[color=#ffd070]Здешним жителям «%s» не нужно[/color] — их уровень ещё не тот. Откройте магазин там, где этого хотят (кликните по домам)" % _good_name(good)
 	return "[color=#9be08a]Работает[/color]"
 
 
@@ -2245,7 +2245,7 @@ func _build_tooltip(type_id: String) -> String:
 	var lines: PackedStringArray = [str(def.get("name", type_id)), str(def.get("description", ""))]
 	var need_tier: int = _data.unlock_tier(type_id)
 	if need_tier > 1:
-		lines.append("Откроется, когда у вас будет лавка у жителей «%s»" % _tier_name(need_tier - 1))
+		lines.append("Откроется, когда у вас будет магазин у жителей «%s»" % _tier_name(need_tier - 1))
 	var recipe: Dictionary = def.get("recipe", {})
 	if not recipe.is_empty():
 		var needs: Dictionary = recipe.get("inputs", {})
@@ -2265,7 +2265,7 @@ func _build_tooltip(type_id: String) -> String:
 		var fronts: PackedStringArray = []
 		for h in def.get("front", []):
 			fronts.append(str(_data.building_def(str(h)).get("name", h)))
-		lines.append("Под землёй, на вырытых клетках." + (" Вход — под вашей лавкой: " + ", ".join(fronts) if not fronts.is_empty() else ""))
+		lines.append("Под землёй, на вырытых клетках." + (" Вход — под вашим магазином: " + ", ".join(fronts) if not fronts.is_empty() else ""))
 		if float(def.get("heat_per_min", 0.0)) > 0.0:
 			lines.append("Жар: +%.1f в минуту, пока работает" % float(def.get("heat_per_min", 0.0)))
 	else:

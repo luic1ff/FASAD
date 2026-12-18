@@ -34,6 +34,9 @@ const INTENT_SCHEMA: Dictionary = {
 	"upgrade_hall": {"x": TYPE_INT, "y": TYPE_INT},
 	"move_building": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "rot": TYPE_INT},
 	"realize_blueprints": {"x": TYPE_INT, "y": TYPE_INT, "all": TYPE_INT},
+	"set_trade": {"x": TYPE_INT, "y": TYPE_INT, "good": TYPE_STRING, "keep": TYPE_INT},
+	"set_route": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "good": TYPE_STRING, "target": TYPE_INT},
+	"plant_crate": {"x": TYPE_INT, "y": TYPE_INT},
 }
 
 signal snapshot_received(snapshot: Dictionary)

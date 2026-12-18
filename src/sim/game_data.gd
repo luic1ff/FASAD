@@ -73,6 +73,10 @@ func load_all(game_mode: String = MODE_CITY) -> bool:
 			if str((buildings[type_id] as Dictionary).get("layer", "")) == "basement":
 				street[type_id] = buildings[type_id]
 		buildings = street
+		var fronts: Dictionary = regions.get("basement_fronts", {})
+		for room in fronts.keys(): # a speakeasy here opens through a saloon, not a city shop
+			if buildings.has(room):
+				(buildings[room] as Dictionary)["front"] = (fronts[room] as Array).duplicate()
 		region_tiers = regions.get("tiers", [])
 		if not _validate_regions():
 			return false
@@ -277,6 +281,22 @@ func region_tier(index: int) -> Dictionary:
 
 func region_tier_count() -> int:
 	return region_tiers.size()
+
+
+func reg_dict(key: String) -> Dictionary:
+	return regions.get(key, {})
+
+
+# Underground rooms a player may dig out in this mode («Регионы» offers only its MVP set).
+func under_rooms() -> Array[String]:
+	var out: Array[String] = []
+	if is_regions() and regions.has("underground_rooms"):
+		for t in regions["underground_rooms"]:
+			if is_basement(str(t)):
+				out.append(str(t))
+		return out
+	out.append_array(basement_types)
+	return out
 
 
 # Town hall level (1-based) -> {r_in, r_out, minis, upgrade, need_tier, need_houses}.

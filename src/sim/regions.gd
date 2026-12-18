@@ -9,6 +9,7 @@ extends RefCounted
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
+const RegionsTrade = preload("res://src/sim/regions_trade.gd")
 
 const ZONE_NONE: int = 0
 const ZONE_OUTER: int = 1
@@ -477,7 +478,9 @@ static func _econ_add(goods: Dictionary, good: String, slot: int, amount: float)
 
 static func update(state: WorldStateScript) -> void:
 	_hire(state)
+	RegionsTrade.serve_luxury(state) # before _houses: taxes count the moonshine bonus
 	_houses(state)
+	RegionsTrade.update(state)
 
 
 # Hands per resident tier come from the player's own houses; older buildings keep their people first.
@@ -633,7 +636,8 @@ static func _houses(state: WorldStateScript) -> void:
 		h2.status = "riot" if h2.riot else ("no_market" if not h2.covered else "ok")
 		h2.status_good = ""
 		if not h2.riot:
-			taxes[h2.owner] += h2.residents * float(tier.get("tax", 1.0)) * (tax_floor + (1.0 - tax_floor) * h2.happiness) / 60.0
+			var lux: float = 1.0 + data.reg_f("luxury_tax_bonus") * RegionsTrade.luxury_share(data, h2) if data.regions.has("luxury_tax_bonus") else 1.0
+			taxes[h2.owner] += h2.residents * float(tier.get("tax", 1.0)) * (tax_floor + (1.0 - tax_floor) * h2.happiness) * lux / 60.0
 	for p in state.players:
 		if not p.active:
 			continue

@@ -9,6 +9,7 @@ extends RefCounted
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Regions = preload("res://src/sim/regions.gd")
+const RegionsTrade = preload("res://src/sim/regions_trade.gd")
 
 # Keys allowed in another player's entries. Anything else is a fog-of-war leak.
 const PUBLIC_PLAYER_KEYS: Array[String] = ["player_id", "active"]
@@ -19,7 +20,7 @@ const PUBLIC_TRUCK_KEYS: Array[String] = ["id", "owner", "x", "y"]
 const DISTRICT_KEYS: Array[String] = [
 	"index", "pop", "base_pop", "wealth", "land_price", "demand_per_min", "satisfaction", "labor", "employed", "wage",
 	"tier", "max_tier", "start_tier", "tier_progress", "basic", "luxury", "next_basic",
-	"my_influence", "my_jobs", "mine", "my_heat", "my_case",
+	"my_influence", "my_jobs", "mine", "my_heat", "my_case", "my_heat_src",
 ]
 
 
@@ -32,6 +33,11 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 	if state.is_regions(): # roads are laid by players: everyone sees them
 		snap["road_version"] = state.map.road_version
 		snap["roads"] = state.map.road_list()
+		var market: Dictionary = {} # the neutral trader's prices are public: everyone sees the glut
+		for g in state.market.keys():
+			market[g] = RegionsTrade.price_of(state, str(g))
+		snap["market"] = market
+		snap["winner"] = state.winner
 
 	var players: Array = []
 	for p in state.players:
@@ -69,6 +75,12 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			if viewer >= 0 and viewer < d.heat.size():
 				re["my_heat"] = snappedf(d.heat[viewer], 0.1)
 				re["my_case"] = {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer]}
+				var src: Dictionary = {}
+				for k in (d.heat_src[viewer] as Dictionary).keys():
+					src[k] = snappedf(float(d.heat_src[viewer][k]), 0.1)
+				re["my_heat_src"] = src
+				if d.case_stage[viewer] != WorldStateScript.CASE_NONE or d.heat[viewer] >= 1.0:
+					cases.append({"district": d.index, "name": d.name, "stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer], "heat": snappedf(d.heat[viewer], 0.1), "src": src})
 			districts.append(re)
 			continue
 		var demand: Dictionary = {}
@@ -148,6 +160,8 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 				e["launder_limit"] = roundi(b.launder_limit)
 				e["launder_rate"] = roundi(b.launder_rate)
 				e["revenue_min"] = roundi(b.revenue_rate)
+				if not b.trade.is_empty():
+					e["trade"] = b.trade.duplicate()
 				e["sealed"] = maxi(0, ceili(float(b.sealed_until - state.tick_number) / float(state.data.tick_rate)))
 		buildings.append(e)
 	snap["buildings"] = buildings
@@ -190,3 +204,15 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	e["taxes_min"] = roundi(state.stat_last_minute(p.player_id, "taxes"))
 	e["has_town"] = p.hq_id >= 0
 	e["economy"] = Regions.economy(state, p.player_id)
+	var routes: Array = []
+	for r in p.routes:
+		var src: WorldStateScript.BuildingState = state.buildings.get(int(r["src"]), null)
+		var dst: WorldStateScript.BuildingState = state.buildings.get(int(r["dst"]), null)
+		if src == null or dst == null:
+			continue
+		routes.append({"src": src.id, "dst": dst.id, "sx": src.tile.x, "sy": src.tile.y, "dx": dst.tile.x, "dy": dst.tile.y, "src_region": src.district, "dst_region": dst.district, "good": r["good"], "target": r["target"], "have": dst.stock_of(str(r["good"])), "issue": str(r.get("issue", ""))})
+	e["routes"] = routes
+	e["routes_max"] = state.data.reg_i("routes_max")
+	e["crate_sec"] = maxi(0, ceili(float(p.crate_ready_tick - state.tick_number) / float(state.data.tick_rate)))
+	e["trade_min"] = roundi(state.stat_last_minute(p.player_id, "trade"))
+	e["goal"] = RegionsTrade.goal_progress(state, p.player_id)

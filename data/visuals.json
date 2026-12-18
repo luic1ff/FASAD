@@ -748,6 +748,9 @@
     ]
   },
   "buildings": {
+    "saloon": {"model":"res://assets/period/diner.tscn","tiles":[2,1],"fill":0.85,"offset":[0,0.15],"props":[]},
+    "general_store": {"model":"res://assets/period/grocery.tscn","tiles":[1,1],"fill":0.88,"props":[]},
+    "trade_post": {"model":"res://assets/period/warehouse.tscn","tiles":[2,2],"offset":[0,-0.2],"props":[{"model":"res://assets/period/crates.tscn","pos":[-1.4,1.55],"scale":0.5},{"model":"res://assets/period/crates.tscn","pos":[-1,1.6],"scale":0.4,"rot":30},{"model":"res://assets/period/crates.tscn","pos":[1.2,1.5],"rot":90}]},
     "hq": {
       "model": "res://assets/period/hq.tscn",
       "tiles": [

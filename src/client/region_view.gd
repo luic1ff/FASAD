@@ -7,11 +7,13 @@ extends Node3D
 signal selection_changed(tile: Vector2i)
 signal mode_changed(mode: String, building_id: String)
 signal snapshot_applied()
+signal layer_changed(underground: bool)
 
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 const KitScript = preload("res://src/client/kit.gd")
 const Regions = preload("res://src/sim/regions.gd")
+const UndergroundScript = preload("res://src/client/underground_view.gd")
 const WATER_SHADER: Shader = preload("res://src/client/shaders/water.gdshader")
 
 const TILE: float = 2.0
@@ -472,6 +474,8 @@ func _build_cursors() -> void:
 	_hover_box.visible = false
 	_select_box = _box(Vector3(TILE, 0.08, TILE), Color(1.0, 0.85, 0.3, 0.6))
 	_select_box.visible = false
+	_hover_box.layers = 3 # seen from the street and from the tunnels
+	_select_box.layers = 3
 	_ghost_mat = StandardMaterial3D.new()
 	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -580,6 +584,7 @@ func _apply_snapshot(snap: Dictionary) -> void:
 			(_building_nodes[id_var] as Node3D).queue_free()
 			_building_nodes.erase(id_var)
 	perf_add("buildings", Time.get_ticks_usec() - t_b)
+	_refresh_under()
 	_refresh_trucks(snap.get("trucks", []))
 	_refresh_rings()
 	if not _focused and local_player_id >= 0:
@@ -645,6 +650,11 @@ func _clear_match() -> void:
 	halls.clear()
 	snapshot = {}
 	_focused = false
+	_under_by_tile.clear()
+	if _under != null:
+		_under.apply({}, {}, [], [])
+	if underground:
+		set_underground(false)
 	_rings_key = ""
 	_road_version = -1
 	if ready_world:
@@ -940,6 +950,8 @@ func _process(delta: float) -> void:
 		if _road_start.x >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_road_start = Vector2i(-1, -1)
 			_show_road_preview([])
+		if _dig_start.x >= 0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_dig_start = Vector2i(-1, -1)
 		if get_viewport().gui_get_hovered_control() == null:
 			_update_hover(get_viewport().get_mouse_position())
 		elif hovered_tile.x >= 0:
@@ -966,6 +978,8 @@ func _clear_hover() -> void:
 		_ghost.visible = false
 	if _ghost_ring != null:
 		_ghost_ring.visible = false
+	if _under != null:
+		_under.hide_cursors()
 
 
 func _update_hover(mouse: Vector2) -> void:
@@ -977,7 +991,7 @@ func _update_hover(mouse: Vector2) -> void:
 	if absf(dir.y) < 0.0001:
 		_clear_hover()
 		return
-	var t: float = -origin.y / dir.y
+	var t: float = (pick_y() - origin.y) / dir.y
 	if t < 0.0:
 		_clear_hover()
 		return
@@ -986,11 +1000,31 @@ func _update_hover(mouse: Vector2) -> void:
 		_clear_hover()
 		return
 	hovered_tile = tile
-	_hover_box.visible = mode in ["select", "demolish", "road", "copy", "upgrade"] or (mode == "move" and move_id < 0)
-	_hover_box.position = tile_to_world(Vector2(tile)) + Vector3(0, 0.08, 0)
+	_hover_box.visible = mode in ["select", "demolish", "road", "copy", "upgrade", "crate", "route"] or (mode == "move" and move_id < 0)
+	_hover_box.position = tile_to_world(Vector2(tile)) + Vector3(0, pick_y() + 0.08, 0)
 	hover_block_reason = ""
 	hover_cost = 0
+	if underground:
+		_update_under_cursor(tile)
+		return
 	match mode:
+		"crate":
+			var cb2: Dictionary = building_at(tile)
+			if cb2.is_empty() or int(cb2["owner"]) == local_player_id or bool(cb2.get("blueprint", false)):
+				hover_block_reason = "кликните по зданию соперника"
+			else:
+				var cfg: Dictionary = data.reg_dict("crate")
+				var me2: Dictionary = my_player()
+				if int(me2.get("crate_sec", 0)) > 0:
+					hover_block_reason = "следующий ящик через %d с" % int(me2.get("crate_sec", 0))
+				elif int(me2.get("dirty", 0)) < int(cfg.get("cost", 300)):
+					hover_block_reason = "нужно $%d грязными" % int(cfg.get("cost", 300))
+		"route":
+			var rb: Dictionary = building_at(tile)
+			if rb.is_empty() or int(rb["owner"]) != local_player_id or not bool(data.building_def(str(rb["type"])).get("storage_all", false)):
+				hover_block_reason = "кликните по своему складу или ратуше, куда везти"
+			elif int(rb["id"]) == route_src:
+				hover_block_reason = "это склад, откуда везут"
 		"build", "found":
 			var type_id: String = build_type
 			var rot: int = build_rot
@@ -1238,8 +1272,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			if mode == "road" and map.in_bounds(hovered_tile):
 				_road_start = hovered_tile
+			elif underground and mode == "dig" and map.in_bounds(hovered_tile):
+				_dig_start = hovered_tile # drag out a tunnel, release to dig
 			else:
 				_on_left_click()
+		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _dig_start.x >= 0:
+			if map.in_bounds(hovered_tile) and dig_preview_cost > 0:
+				_send("dig", {"x": _dig_start.x, "y": _dig_start.y, "x2": hovered_tile.x, "y2": hovered_tile.y})
+			_dig_start = Vector2i(-1, -1)
+			if _under != null:
+				_under.hide_cursors()
 		elif mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _road_start.x >= 0:
 			if map.in_bounds(hovered_tile) and hover_cost > 0:
 				_send("build_road", {"x": _road_start.x, "y": _road_start.y, "x2": hovered_tile.x, "y2": hovered_tile.y})
@@ -1275,8 +1317,23 @@ func _on_left_click() -> void:
 			if hover_block_reason == "":
 				_send("found_town", {"x": hovered_tile.x, "y": hovered_tile.y})
 		"build":
-			if hover_block_reason == "":
+			if hover_block_reason == "" and underground:
+				_send("build_under", {"building_id": build_type, "x": hovered_tile.x, "y": hovered_tile.y, "rot": hover_rot})
+			elif hover_block_reason == "":
 				_send("build", {"building_id": build_type, "x": hovered_tile.x, "y": hovered_tile.y, "rot": hover_rot, "blueprint": 1 if planning else 0})
+		"crate":
+			if hover_block_reason == "":
+				var cb3: Dictionary = building_at(hovered_tile)
+				_send("plant_crate", {"x": int(cb3["x"]), "y": int(cb3["y"])})
+				set_mode("select", "")
+		"route":
+			if hover_block_reason == "":
+				var src: Dictionary = _buildings_by_id.get(route_src, {})
+				var dst: Dictionary = building_at(hovered_tile)
+				if not src.is_empty():
+					_send("set_route", {"x": int(src["x"]), "y": int(src["y"]), "x2": int(dst["x"]), "y2": int(dst["y"]), "good": route_good, "target": route_target})
+				set_mode("select", "")
+				select_tile(Vector2i(int(dst["x"]), int(dst["y"])))
 		"move":
 			if hover_block_reason != "":
 				return
@@ -1303,8 +1360,11 @@ func _on_left_click() -> void:
 				else:
 					_send("upgrade_house", {"x": int(ub["x"]), "y": int(ub["y"]), "all": 0})
 		"demolish":
-			var b: Dictionary = building_at(hovered_tile)
-			if not b.is_empty() and int(b["owner"]) == local_player_id:
+			var b: Dictionary = under_at(hovered_tile) if underground else building_at(hovered_tile)
+			if underground:
+				if not b.is_empty():
+					_send("burn_under", {"x": int(b["x"]), "y": int(b["y"])})
+			elif not b.is_empty() and int(b["owner"]) == local_player_id:
 				_send("demolish", {"x": hovered_tile.x, "y": hovered_tile.y})
 			elif map.is_road(hovered_tile) and map.road_owner_at(hovered_tile) == local_player_id:
 				_send("demolish_road", {"x": hovered_tile.x, "y": hovered_tile.y})
@@ -1328,6 +1388,9 @@ func set_mode(new_mode: String, type_id: String) -> void:
 	move_id = -1
 	_click_guard_ms = Time.get_ticks_msec() + 300
 	_road_start = Vector2i(-1, -1)
+	_dig_start = Vector2i(-1, -1)
+	if _under != null:
+		_under.hide_cursors()
 	if ready_world:
 		_show_road_preview([])
 		if mode != "build" and mode != "found" and mode != "move":
@@ -1345,10 +1408,10 @@ func select_tile(tile: Vector2i) -> void:
 		return
 	_select_box.visible = map.in_bounds(tile)
 	if _select_box.visible:
-		var b: Dictionary = building_at(tile)
+		var b: Dictionary = under_at(tile) if underground else building_at(tile)
 		var r: Rect2i = Rect2i(int(b["x"]), int(b["y"]), int(b.get("w", 1)), int(b.get("h", 1))) if not b.is_empty() else Rect2i(tile, Vector2i.ONE)
 		(_select_box.mesh as BoxMesh).size = Vector3(TILE * float(r.size.x) + 0.04, 0.08, TILE * float(r.size.y) + 0.04)
-		_select_box.position = rect_center(r) + Vector3(0, 0.06, 0)
+		_select_box.position = rect_center(r) + Vector3(0, pick_y() + 0.06, 0)
 	_refresh_rings()
 	selection_changed.emit(tile)
 
@@ -1371,6 +1434,219 @@ func my_player() -> Dictionary:
 
 func building_at(tile: Vector2i) -> Dictionary:
 	return _buildings_by_tile.get(tile, {})
+
+
+# Your underground room on this tile (only the owner ever receives them).
+func under_at(tile: Vector2i) -> Dictionary:
+	return _under_by_tile.get(tile, {})
+
+
+func building_rect(e: Dictionary) -> Rect2i:
+	return Rect2i(int(e["x"]), int(e["y"]), int(e.get("w", 1)), int(e.get("h", 1)))
+
+
+# Word shown over an underground room (underground_view.gd asks for it).
+func _status_word(status: String, e: Dictionary) -> String:
+	match status:
+		"paused":
+			return "⏸ остановлено"
+		"no_input":
+			return "нужно: " + good_name(str(e.get("status_good", ""))).to_lower()
+		"no_workers":
+			return "нет рабочих"
+		"output_full":
+			return "склад полон"
+	if int(e.get("sealed", 0)) > 0:
+		return "опечатано"
+	return ""
+
+
+# ---------------------------------------------------------------- underground: tunnels and rooms
+
+var underground: bool = false
+var route_src: int = -1 # "route": the storehouse the goods leave from
+var route_good: String = ""
+var route_target: int = 20
+var dig_preview_cost: int = 0
+var _under: UndergroundScript = null
+var _under_by_tile: Dictionary = {} # Vector2i -> own underground room entry
+var _dig_start: Vector2i = Vector2i(-1, -1)
+var _under_env: Environment = null
+
+
+func pick_y() -> float:
+	return UndergroundScript.FLOOR_Y + UndergroundScript.ROCK_H * 0.5 if underground else 0.0
+
+
+# Tab: down into the tunnels or back up. The rock under the whole world is built the first time.
+func set_underground(on: bool) -> void:
+	if on == underground or not ready_world:
+		return
+	if on and _under == null:
+		_under = UndergroundScript.new()
+		_under.name = "Underground"
+		add_child(_under)
+		_under.setup(self)
+		_refresh_under()
+	underground = on
+	set_mode("select", "")
+	select_tile(Vector2i(-1, -1))
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null:
+		cam.cull_mask = UndergroundScript.LAYER if on else 1
+		if on and _under_env == null:
+			_under_env = _under.make_environment()
+		cam.environment = _under_env if on else null
+	if _camera_rig != null and _camera_rig.has_method("set_floor"):
+		_camera_rig.call("set_floor", UndergroundScript.FLOOR_Y if on else 0.0)
+	if _under != null:
+		_under.hide_cursors()
+	layer_changed.emit(on)
+
+
+func _refresh_under() -> void:
+	_under_by_tile.clear()
+	var rooms: Array = []
+	var own: Array = []
+	for e_var in _buildings_by_id.values():
+		var e: Dictionary = e_var
+		if int(e["owner"]) != local_player_id:
+			continue
+		if str(e.get("layer", "")) == "basement":
+			rooms.append(e)
+			var r: Rect2i = building_rect(e)
+			for ty in range(r.position.y, r.end.y):
+				for tx in range(r.position.x, r.end.x):
+					_under_by_tile[Vector2i(tx, ty)] = e
+		else:
+			own.append(e)
+	if _under != null:
+		_under.apply(snapshot, my_player(), own, rooms)
+
+
+# A house that may open into the tunnels: one of a 2×2 square of your own houses (server rule).
+func can_be_hatch(e: Dictionary) -> bool:
+	if e.is_empty() or int(e["owner"]) != local_player_id or bool(e.get("blueprint", false)) or not bool(data.building_def(str(e["type"])).get("house", false)):
+		return false
+	var t0: Vector2i = Vector2i(int(e["x"]), int(e["y"]))
+	for oy in [-1, 0]:
+		for ox in [-1, 0]:
+			var full: bool = true
+			for dy in [0, 1]:
+				for dx in [0, 1]:
+					var n: Dictionary = building_at(t0 + Vector2i(ox + dx, oy + dy))
+					if n.is_empty() or int(n["owner"]) != local_player_id or bool(n.get("blueprint", false)) or not bool(data.building_def(str(n["type"])).get("house", false)):
+						full = false
+			if full:
+				return true
+	return false
+
+
+func _update_under_cursor(tile: Vector2i) -> void:
+	_under.hide_cursors()
+	if mode == "dig":
+		_preview_dig(_dig_start if _dig_start.x >= 0 else tile, tile)
+	elif mode == "build":
+		var rot: int = maxi(0, build_rot)
+		hover_rot = rot
+		hover_block_reason = under_block_reason(build_type, tile, rot)
+		hover_cost = roundi(float(data.building_def(build_type).get("cost", 0)))
+		_under.show_ghost(map.footprint(tile, data.building_size(build_type), rot), hover_block_reason == "")
+
+
+func _dig_reachable(tile: Vector2i, planned: Dictionary) -> bool:
+	if can_be_hatch(building_at(tile)):
+		return true
+	for dir in CityMapScript.DIRS:
+		if _under.dug.has(tile + dir) or planned.has(tile + dir):
+			return true
+	return false
+
+
+# Preview only the reachable, affordable part of a drag (the server also knows the whole rule).
+func _preview_dig(a: Vector2i, b: Vector2i) -> void:
+	var lo: Vector2i = a.min(b)
+	var hi: Vector2i = a.max(b)
+	var cap: int = data.bal_i("dig_max_per_command")
+	var too_large: bool = (hi.x - lo.x + 1) * (hi.y - lo.y + 1) > cap
+	var tiles: Array[Vector2i] = []
+	var colors: Array[Color] = []
+	var pending: Array[int] = []
+	hover_block_reason = "за раз не больше %d клеток" % cap if too_large else "под водой не копают"
+	for y in range(lo.y, hi.y + 1):
+		for x in range(lo.x, hi.x + 1):
+			var t: Vector2i = Vector2i(x, y)
+			tiles.append(t)
+			colors.append(Color(0.95, 0.25, 0.2, 0.55))
+			if too_large or not map.is_land(t):
+				continue
+			if _under.dug.has(t):
+				colors[-1] = Color(0.8, 0.8, 0.8, 0.25)
+				hover_block_reason = "здесь уже есть туннель"
+			else:
+				pending.append(tiles.size() - 1)
+	var me: Dictionary = my_player()
+	var funds: int = int(me.get("money", 0)) + int(me.get("dirty", 0))
+	var price: int = data.bal_i("dig_cost_per_tile")
+	var planned: Dictionary = {}
+	if not pending.is_empty():
+		hover_block_reason = "не хватает денег" if funds < price else "начните под квадратом 2×2 из своих домов или рядом со своим туннелем"
+	var progress: bool = true
+	while progress and not pending.is_empty() and funds >= price:
+		progress = false
+		for i in range(pending.size() - 1, -1, -1):
+			var index: int = pending[i]
+			if not _dig_reachable(tiles[index], planned):
+				continue
+			planned[tiles[index]] = true
+			colors[index] = Color(0.35, 1.0, 0.45, 0.55)
+			pending.remove_at(i)
+			progress = true
+			funds -= price
+			if funds < price:
+				break
+	if not planned.is_empty():
+		hover_block_reason = ""
+	dig_preview_cost = planned.size() * price
+	hover_cost = dig_preview_cost
+	_under.show_rect(tiles, colors)
+
+
+# Client mirror of the server's rule for an underground room (the server decides).
+func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
+	var me: Dictionary = my_player()
+	var need: int = data.unlock_tier(type_id)
+	if need > int(me.get("unlocked_tier", 1)):
+		return "откроется, когда у вас будет дом жителей «%s»" % str(data.region_tier(need - 1).get("name", ""))
+	var rect: Rect2i = map.footprint(anchor, data.building_size(type_id), rot)
+	var fronts: Array[String] = data.front_of(type_id)
+	var door: bool = fronts.is_empty()
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var t: Vector2i = Vector2i(x, y)
+			if not _under.dug.has(t):
+				return "сначала выройте здесь туннель"
+			if _under_by_tile.has(t):
+				return "место под землёй занято"
+			var above: Dictionary = building_at(t)
+			if not above.is_empty() and int(above["owner"]) == local_player_id and fronts.has(str(above["type"])):
+				door = true
+	if not door:
+		var names: PackedStringArray = []
+		for f in fronts:
+			names.append(str(data.building_def(f).get("name", f)))
+		return "нужен вход: стройте прямо под своим зданием «%s»" % ", ".join(names)
+	if int(me.get("money", 0)) + int(me.get("dirty", 0)) < roundi(float(data.building_def(type_id).get("cost", 0))):
+		return "не хватает денег"
+	return ""
+
+
+# "route": pick the destination storehouse for `good` from the storehouse `src_id`.
+func start_route(src_id: int, good: String, target: int) -> void:
+	set_mode("route", "")
+	route_src = src_id
+	route_good = good
+	route_target = target
 
 
 func building_by_id(id: int) -> Dictionary:
