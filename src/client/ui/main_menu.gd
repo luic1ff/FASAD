@@ -50,10 +50,11 @@ var _online_mode_btn: Button
 var _http: HTTPRequest
 # «Регионы» match settings page (data/regions.json "match_options"); the same choices go to a LAN server.
 var _match: VBoxContainer
-var _match_first: Button
+var _match_first: Control
 var _match_opts: Dictionary = {}
 var _match_spec: Dictionary = {}
-var _match_for_server: bool = false
+var _match_target: String = "solo" # "solo" | "server" | "online"
+var _match_go: Button
 
 
 func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float) -> void:
@@ -212,7 +213,11 @@ func _build_network() -> void:
 		_online_mode = "city" if _online_mode == "regions" else "regions"
 		_online_mode_btn.text = "Режим: " + ("Регионы" if _online_mode == "regions" else "Город"))
 	_online_mode_btn.text = "Режим: Регионы"
-	_action(_network, "Создать комнату", _create_room, true)
+	_action(_network, "Создать комнату", func() -> void:
+		if _online_mode == "regions":
+			_open_match("online")
+		else:
+			_create_room(), true)
 	_code = LineEdit.new()
 	_code.placeholder_text = "Код приглашения, например K7QX2M"
 	_code.max_length = 6
@@ -275,6 +280,8 @@ func _create_room() -> void:
 		_net.emit_signal("loading", "", 0.0)
 		set_status(str(data.get("error", "Сервер не ответил (%d)" % int(res[1]))))
 		return
+	# The room starts with default settings; ours go to it once we are seated (NetService.room_options_to_send).
+	_net.set("room_options_to_send", _match_opts.duplicate() if _online_mode == "regions" else {})
 	_enter_room(str(data["code"]))
 
 
@@ -285,6 +292,7 @@ static func _engine_ok() -> bool:
 
 
 func _join_room() -> void:
+	_net.set("room_options_to_send", {})
 	var code: String = _code.text.strip_edges().to_upper()
 	if code.length() != 6:
 		set_status("Код — 6 букв и цифр.")
@@ -306,8 +314,7 @@ func _connect_to_game(host: bool) -> void:
 		_port.grab_focus()
 		return
 	if host and _server_mode == "regions":
-		_match_for_server = true
-		_show_page(_match, _match_first)
+		_open_match("server")
 	elif host:
 		_net.call("begin_server", int(port), _server_mode)
 	elif _address.text.strip_edges().is_empty():
@@ -437,9 +444,7 @@ func _start_or_resume() -> void:
 # Which game to start: the shared city as before, or the regions world (DESIGN.md §4.1).
 func _build_modes() -> void:
 	_headline(_modes, "Режим игры")
-	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void:
-		_match_for_server = false
-		_show_page(_match, _match_first), true)
+	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void: _open_match("solo"), true)
 	var reg_note: Label = _text(_modes, "Большой мир из регионов: сами ставите ратушу где хотите, строите дома и дороги с деревни.", 15)
 	reg_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action(_modes, "Город  ·  старый режим", func() -> void: _net.call("start_solo", "city"))
@@ -448,7 +453,8 @@ func _build_modes() -> void:
 	_action(_modes, "Назад", back)
 
 
-# Settings of a «Регионы» match: each button cycles through what data/regions.json offers.
+# Settings of a «Регионы» match: one slider per option, over what data/regions.json offers.
+# The same page serves solo, a LAN server and an online room (_match_target).
 func _build_match() -> void:
 	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/regions.json"))
 	_match_spec = ((raw as Dictionary).get("match_options", {}) as Dictionary) if raw is Dictionary else {}
@@ -458,7 +464,7 @@ func _build_match() -> void:
 	var rows: Array = [
 		["start_money", "Стартовые деньги", "С чего начинаете: чем меньше, тем тщательнее выбираете первые здания."],
 		["start_wood", "Доски на старте", "Доски в ратуше при основании города: на первые дома и дороги."],
-		["regions", "Размер карты", "Каждый регион одного размера: меньше регионов — меньше карта и соседи ближе."],
+		["regions", "Размер карты", "Каждый регион одного размера: меньше регионов — меньше карта и соседи ближе. «Обычный» — случайно от 10 до 12."],
 		["police", "Полиция", "Как быстро растёт жар от подполья во всех регионах."],
 		["goal", "Цель партии", "Короткая: ратуша 2 ур. и $10 000. Длинная: ратуша 3 ур. и $30 000. Без цели — свободная игра."],
 	]
@@ -466,35 +472,68 @@ func _build_match() -> void:
 		var key: String = str(row[0])
 		if not _match_spec.has(key):
 			continue
-		var btn: Button = _action(_match, "", func() -> void: pass)
-		btn.tooltip_text = str(row[2])
-		btn.pressed.connect(func() -> void:
-			_match_opts[key] = _next_option(key)
-			btn.text = "%s:  %s" % [str(row[1]), _option_text(key)])
-		btn.text = "%s:  %s" % [str(row[1]), _option_text(key)]
+		var values: Array = _option_values(key)
+		var caption: String = str(row[1])
+		var label: Label = _text(_match, "", 16)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		label.tooltip_text = str(row[2])
+		label.mouse_filter = Control.MOUSE_FILTER_PASS
+		var slider: HSlider = HSlider.new()
+		slider.min_value = 0
+		slider.max_value = values.size() - 1
+		slider.step = 1
+		slider.tick_count = values.size() if values.size() <= 10 else 0
+		slider.ticks_on_borders = true
+		slider.custom_minimum_size.y = 24
+		slider.tooltip_text = str(row[2])
+		slider.value = maxi(0, _index_of(values, _match_opts.get(key)))
+		label.text = "%s:  %s" % [caption, _option_text(key)]
+		slider.value_changed.connect(func(v: float) -> void:
+			_match_opts[key] = values[clampi(roundi(v), 0, values.size() - 1)]
+			label.text = "%s:  %s" % [caption, _option_text(key)])
+		_match.add_child(slider)
 		if _match_first == null:
-			_match_first = btn
-	var note: Label = _text(_match, "Наведите на строку — подсказка. Клик — следующий вариант.", 14, GOLD)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_action(_match, "Начать", func() -> void:
-		if _match_for_server:
-			_net.call("begin_server", int(_port.text.strip_edges()), "regions", _match_opts.duplicate())
-		else:
-			_net.call("begin_solo", "regions", _match_opts.duplicate()), true)
+			_match_first = slider
+	_match_go = _action(_match, "Начать", _start_match, true)
 	_action(_match, "Назад", back)
 
 
-func _next_option(key: String) -> Variant:
+func _open_match(target: String) -> void:
+	_match_target = target
+	_match_go.text = "Создать комнату" if target == "online" else ("Создать сервер" if target == "server" else "Начать")
+	_show_page(_match, _match_first)
+
+
+func _start_match() -> void:
+	match _match_target:
+		"server":
+			_net.call("begin_server", int(_port.text.strip_edges()), "regions", _match_opts.duplicate())
+		"online":
+			_show_page(_network, _code)
+			_create_room()
+		_:
+			_net.call("begin_solo", "regions", _match_opts.duplicate())
+
+
+# Every value an option can take, in slider order.
+func _option_values(key: String) -> Array:
 	var spec: Dictionary = _match_spec[key]
-	var cur: Variant = _match_opts.get(key)
-	if key == "regions": # 0 (random 10–12), then min..max
-		var lo: int = int(spec.get("min", 4))
-		var hi: int = int(spec.get("max", 12))
-		var n: int = int(cur)
-		return lo if n == 0 else (0 if n >= hi else n + 1)
-	var list: Array = (spec.get("choices", {}) as Dictionary).keys() if key == "goal" else (spec.get("choices", []) as Array)
-	var i: int = list.find(cur)
-	return list[(i + 1) % list.size()]
+	if key == "regions": # 0 = the usual random 10–12, then exactly min..max
+		var out: Array = []
+		for n in range(int(spec.get("min", 4)), int(spec.get("max", 12)) + 1):
+			out.append(n)
+		out.append(0)
+		return out
+	if key == "goal":
+		return ["none", "short", "long"].filter(func(g: String) -> bool: return (spec.get("choices", {}) as Dictionary).has(g))
+	return (spec.get("choices", []) as Array).duplicate()
+
+
+static func _index_of(values: Array, v: Variant) -> int:
+	for i in range(values.size()):
+		if (values[i] is String and str(v) == values[i]) or (not values[i] is String and v != null and not v is String and is_equal_approx(float(values[i]), float(v))):
+			return i
+	return -1
 
 
 func _option_text(key: String) -> String:
@@ -502,6 +541,8 @@ func _option_text(key: String) -> String:
 	match key:
 		"start_money":
 			return "$" + _thousands(int(v))
+		"start_wood":
+			return str(int(v))
 		"regions":
 			return "обычный (10–12 регионов)" if int(v) == 0 else "%d регионов" % int(v)
 		"police":
@@ -559,7 +600,7 @@ func back() -> void:
 	elif _modes.visible:
 		_show_page(_home, _main_action)
 	elif _match.visible:
-		if _match_for_server:
+		if _match_target != "solo":
 			_show_page(_network, _address)
 		else:
 			_show_page(_modes, _solo_mode_first)

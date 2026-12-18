@@ -7,6 +7,7 @@ const Commands = preload("res://src/sim/commands.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Snapshot = preload("res://src/sim/snapshot.gd")
 const RegionsStats = preload("res://src/sim/regions_stats.gd")
+const MatchOptions = preload("res://src/sim/match_options.gd")
 
 const DEFAULT_PORT: int = 7777
 const MAX_CATCHUP_STEPS: int = 5
@@ -80,6 +81,11 @@ var _prepared: WorldStateScript = null # a world made in the background for the 
 # «Регионы» match settings from the menu (data/regions.json match_options); kept for rematches.
 # A dedicated server takes them from "--match=<json>" (how an online room would pass them).
 var match_options: Dictionary = {}
+# Online rooms: the lobby starts the room with default settings; the player who made the room sends
+# their settings once seated in slot 0, and the server remakes the map. Accepted once, from slot 0 only,
+# before anyone has sent a command.
+var room_options_to_send: Dictionary = {}
+var _options_open: bool = false
 var _stats_asked: Dictionary = {} # player_id -> msec of the last statistics request
 
 
@@ -154,6 +160,7 @@ func start_server(port: int = DEFAULT_PORT, dedicated: bool = false, mode: Strin
 	disconnect_peer(false)
 	if dedicated:
 		match_options = _cmdline_options()
+	_options_open = mode == "regions" and match_options.is_empty()
 	var err: Error = _create_world(mode)
 	if err != OK:
 		return err
@@ -423,6 +430,7 @@ func _server_step() -> void:
 
 
 func _enqueue_intent(sender_id: int, cmd_type: String, payload: Dictionary) -> void:
+	_options_open = false # the match has begun: settings can no longer change
 	if not _peer_to_player.has(sender_id):
 		return
 	var cmd: Dictionary = _sanitize_intent(cmd_type, payload)
@@ -670,6 +678,25 @@ func _rpc_hello(token: String) -> void:
 	_assign_slot(sender_id, token)
 
 
+# The room creator's match settings (see room_options_to_send). Values are checked by MatchOptions.clean.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_set_match_options(opts: Dictionary) -> void:
+	if not is_server or _world_state == null or is_loading or not _options_open:
+		return
+	if int(_peer_to_player.get(multiplayer.get_remote_sender_id(), -1)) != 0:
+		return
+	_options_open = false
+	match_options = MatchOptions.clean(_world_state.data.regions, opts)
+	is_loading = true
+	var ticket: int = load_ticket
+	_broadcast_snapshots(true)
+	var fresh: WorldStateScript = await _make_world(game_mode)
+	if ticket != load_ticket:
+		return
+	is_loading = false
+	_reset_match_state(fresh)
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_submit_intent(cmd_type: String, payload: Dictionary) -> void:
 	if is_server and _world_state != null:
@@ -725,6 +752,9 @@ func _rpc_receive_stats(packed: PackedByteArray, raw_size: int) -> void:
 func _rpc_assign_player(player_id: int, token: String) -> void:
 	local_player_id = player_id
 	_session_token = token
+	if player_id == 0 and not room_options_to_send.is_empty():
+		_rpc_set_match_options.rpc_id(HOST_PEER_ID, room_options_to_send)
+	room_options_to_send = {}
 	connection_status_changed.emit("В игре (игрок %d)" % (local_player_id + 1), true, false, local_player_id)
 
 
