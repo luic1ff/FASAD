@@ -76,6 +76,7 @@ var _speed_box: HBoxContainer = null
 var _speed_buttons: Dictionary = {} # speed int (0 = pause) -> Button
 var _under_btn: Button = null
 var _heat_btn: Button = null
+var _room_btn: Button = null # online room: its invite code, click copies it
 var _banner: PanelContainer = null
 var _banner_district: int = -1
 var _banner_title: Label = null
@@ -911,6 +912,13 @@ func _build_top_bar(root: Control) -> void:
 	_speed_box.add_theme_constant_override("separation", 3)
 	_top_bar.add_child(_speed_box)
 	_space(_top_bar)
+	_room_btn = _button("")
+	_room_btn.tooltip_text = "Код приглашения: друзья вводят его в «Сетевая игра → Войти по коду». Клик — скопировать."
+	_room_btn.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(str(_net.get("room_code")))
+		_push_message("Код комнаты скопирован: " + str(_net.get("room_code")), GOLD, true))
+	_room_btn.visible = false
+	_top_bar.add_child(_room_btn)
 	_heat_btn = _button("Жар  H")
 	_heat_btn.toggle_mode = true
 	_heat_btn.tooltip_text = "H   Внимание полиции по районам. Карту видите только вы."
@@ -1758,6 +1766,9 @@ func _refresh() -> void:
 	_truck_btn.disabled = at_limit or money < _data.bal_i("truck_cost")
 	_truck_btn.tooltip_text = "Достигнут предел грузовиков" if at_limit else ("Не хватает чистых денег" if _truck_btn.disabled else "Купить грузовик")
 	_refresh_cases(me.get("cases", []))
+	var code: String = str(_net.get("room_code"))
+	_room_btn.visible = code != ""
+	_room_btn.text = "Код  %s  ·  %d/4" % [code, int(snap.get("humans", 1))]
 
 	var tick_rate: int = maxi(1, int(snap.get("tick_rate", 10)))
 	var secs: int = floori(float(int(snap.get("tick", 0))) / float(tick_rate))
