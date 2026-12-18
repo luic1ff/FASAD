@@ -4,6 +4,7 @@ extends RefCounted
 
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
+const MatchOptions = preload("res://src/sim/match_options.gd")
 
 const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes", "trade", "imports"]
 const STAT_WINDOW_SEC: int = 60
@@ -171,6 +172,7 @@ var pool: Dictionary = {}
 # «Регионы»: the neutral trader's price factor per good, shared by all players; the first player to reach the goal.
 var market: Dictionary = {}
 var winner: int = -1
+var options: Dictionary = {} # «Регионы»: match settings this world was made with (match_options.gd)
 var sales_log: Array = [] # «Регионы»: last minute of clean sales and purchases [second, player, building, "store"|"trade"|"buy", good, price]
 var _dug_cache: Dictionary = {} # pid -> [dig_version, Array]
 var tick_number: int = 0
@@ -190,13 +192,15 @@ var _stat_second: int = -1
 
 
 # world_seed: the «Регионы» map of this match; 0 = the fixed one from data/world_map.json (tests).
-func initialize(game_mode: String = GameDataScript.MODE_CITY, world_seed: int = 0) -> bool:
+func initialize(game_mode: String = GameDataScript.MODE_CITY, world_seed: int = 0, match_options: Dictionary = {}) -> bool:
 	mode = game_mode
 	data = GameDataScript.new()
 	if not data.load_all(game_mode):
 		return false
 	map = CityMapScript.new()
 	if is_regions():
+		options = MatchOptions.clean(data.regions, match_options)
+		MatchOptions.apply(data.regions, data.city, options)
 		if world_seed != 0:
 			data.city["seed"] = world_seed
 		if not map.setup_regions(data.city, (data.regions.get("deposits", {}) as Dictionary).keys()):

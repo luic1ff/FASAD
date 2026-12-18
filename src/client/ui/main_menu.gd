@@ -48,6 +48,12 @@ var _code: LineEdit
 var _online_mode: String = "regions"
 var _online_mode_btn: Button
 var _http: HTTPRequest
+# «Регионы» match settings page (data/regions.json "match_options"); the same choices go to a LAN server.
+var _match: VBoxContainer
+var _match_first: Button
+var _match_opts: Dictionary = {}
+var _match_spec: Dictionary = {}
+var _match_for_server: bool = false
 
 
 func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float) -> void:
@@ -71,8 +77,10 @@ func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float
 	_audio_credits = _page()
 	_confirm = _page()
 	_modes = _page()
+	_match = _page()
 	_build_home()
 	_build_modes()
+	_build_match()
 	_build_network()
 	_build_settings(ui_scale, low, high)
 	_build_audio_settings()
@@ -297,7 +305,10 @@ func _connect_to_game(host: bool) -> void:
 		set_status("Введите номер порта от 1 до 65535.")
 		_port.grab_focus()
 		return
-	if host:
+	if host and _server_mode == "regions":
+		_match_for_server = true
+		_show_page(_match, _match_first)
+	elif host:
 		_net.call("begin_server", int(port), _server_mode)
 	elif _address.text.strip_edges().is_empty():
 		set_status("Укажите IP или имя сервера.")
@@ -426,7 +437,9 @@ func _start_or_resume() -> void:
 # Which game to start: the shared city as before, or the regions world (DESIGN.md §4.1).
 func _build_modes() -> void:
 	_headline(_modes, "Режим игры")
-	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void: _net.call("begin_solo", "regions"), true)
+	_solo_mode_first = _action(_modes, "Регионы  ·  новый режим", func() -> void:
+		_match_for_server = false
+		_show_page(_match, _match_first), true)
 	var reg_note: Label = _text(_modes, "Большой мир из регионов: сами ставите ратушу где хотите, строите дома и дороги с деревни.", 15)
 	reg_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action(_modes, "Город  ·  старый режим", func() -> void: _net.call("start_solo", "city"))
@@ -435,8 +448,80 @@ func _build_modes() -> void:
 	_action(_modes, "Назад", back)
 
 
+# Settings of a «Регионы» match: each button cycles through what data/regions.json offers.
+func _build_match() -> void:
+	var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/regions.json"))
+	_match_spec = ((raw as Dictionary).get("match_options", {}) as Dictionary) if raw is Dictionary else {}
+	for k in _match_spec.keys():
+		_match_opts[k] = (_match_spec[k] as Dictionary).get("default")
+	_headline(_match, "Настройки партии")
+	var rows: Array = [
+		["start_money", "Стартовые деньги", "С чего начинаете: чем меньше, тем тщательнее выбираете первые здания."],
+		["start_wood", "Доски на старте", "Доски в ратуше при основании города: на первые дома и дороги."],
+		["regions", "Размер карты", "Каждый регион одного размера: меньше регионов — меньше карта и соседи ближе."],
+		["police", "Полиция", "Как быстро растёт жар от подполья во всех регионах."],
+		["goal", "Цель партии", "Короткая: ратуша 2 ур. и $10 000. Длинная: ратуша 3 ур. и $30 000. Без цели — свободная игра."],
+	]
+	for row in rows:
+		var key: String = str(row[0])
+		if not _match_spec.has(key):
+			continue
+		var btn: Button = _action(_match, "", func() -> void: pass)
+		btn.tooltip_text = str(row[2])
+		btn.pressed.connect(func() -> void:
+			_match_opts[key] = _next_option(key)
+			btn.text = "%s:  %s" % [str(row[1]), _option_text(key)])
+		btn.text = "%s:  %s" % [str(row[1]), _option_text(key)]
+		if _match_first == null:
+			_match_first = btn
+	var note: Label = _text(_match, "Наведите на строку — подсказка. Клик — следующий вариант.", 14, GOLD)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_action(_match, "Начать", func() -> void:
+		if _match_for_server:
+			_net.call("begin_server", int(_port.text.strip_edges()), "regions", _match_opts.duplicate())
+		else:
+			_net.call("begin_solo", "regions", _match_opts.duplicate()), true)
+	_action(_match, "Назад", back)
+
+
+func _next_option(key: String) -> Variant:
+	var spec: Dictionary = _match_spec[key]
+	var cur: Variant = _match_opts.get(key)
+	if key == "regions": # 0 (random 10–12), then min..max
+		var lo: int = int(spec.get("min", 4))
+		var hi: int = int(spec.get("max", 12))
+		var n: int = int(cur)
+		return lo if n == 0 else (0 if n >= hi else n + 1)
+	var list: Array = (spec.get("choices", {}) as Dictionary).keys() if key == "goal" else (spec.get("choices", []) as Array)
+	var i: int = list.find(cur)
+	return list[(i + 1) % list.size()]
+
+
+func _option_text(key: String) -> String:
+	var v: Variant = _match_opts.get(key)
+	match key:
+		"start_money":
+			return "$" + _thousands(int(v))
+		"regions":
+			return "обычный (10–12 регионов)" if int(v) == 0 else "%d регионов" % int(v)
+		"police":
+			return {0.6: "мягкая", 1.0: "обычная", 1.5: "жёсткая"}.get(float(v), "×%s" % str(v))
+		"goal":
+			return {"none": "без цели", "short": "короткая", "long": "длинная"}.get(str(v), str(v))
+	return str(v)
+
+
+static func _thousands(n: int) -> String:
+	var t: String = str(n)
+	var out: String = ""
+	while t.length() > 3:
+		out = " " + t.substr(t.length() - 3) + out
+		t = t.substr(0, t.length() - 3)
+	return t + out
+
+
 func _show_page(page: Control, focus: Control) -> void:
-	for item in [_home, _network, _settings, _audio_settings, _audio_credits, _confirm, _modes]:
+	for item in [_home, _network, _settings, _audio_settings, _audio_credits, _confirm, _modes, _match]:
 		item.visible = item == page
 	set_status("")
 	_arrange()
@@ -473,6 +558,11 @@ func back() -> void:
 		_show_page(_home, _options_button)
 	elif _modes.visible:
 		_show_page(_home, _main_action)
+	elif _match.visible:
+		if _match_for_server:
+			_show_page(_network, _address)
+		else:
+			_show_page(_modes, _solo_mode_first)
 	elif _confirm.visible:
 		_show_page(_home, _return_button)
 	elif _in_game:

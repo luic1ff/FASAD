@@ -77,6 +77,9 @@ var _session_token: String = "" # client-side reconnect token
 var is_loading: bool = false # the next match is being made: the simulation stands still
 var load_ticket: int = 0 # grows when the session is dropped: work started for it is thrown away
 var _prepared: WorldStateScript = null # a world made in the background for the next _create_world
+# «Регионы» match settings from the menu (data/regions.json match_options); kept for rematches.
+# A dedicated server takes them from "--match=<json>" (how an online room would pass them).
+var match_options: Dictionary = {}
 var _stats_asked: Dictionary = {} # player_id -> msec of the last statistics request
 
 
@@ -91,12 +94,14 @@ func _ready() -> void:
 # ---------------------------------------------------------------- session control
 
 # Solo or a LAN server from the menu: the world is made in the background while the loading screen shows.
-func begin_solo(mode: String) -> void:
+func begin_solo(mode: String, options: Dictionary = {}) -> void:
+	match_options = options.duplicate()
 	if await _prepare_session(mode):
 		start_solo(mode)
 
 
-func begin_server(port: int, mode: String) -> void:
+func begin_server(port: int, mode: String, options: Dictionary = {}) -> void:
+	match_options = options.duplicate()
 	if await _prepare_session(mode):
 		start_server(port, false, mode)
 
@@ -119,7 +124,8 @@ func _make_world(mode: String) -> WorldStateScript:
 	var state: WorldStateScript = WorldStateScript.new()
 	var world_seed: int = _new_world_seed()
 	var done: Array[bool] = [false]
-	var task: int = WorkerThreadPool.add_task(func() -> void: done[0] = state.initialize(mode, world_seed), true)
+	var opts: Dictionary = match_options.duplicate()
+	var task: int = WorkerThreadPool.add_task(func() -> void: done[0] = state.initialize(mode, world_seed, opts), true)
 	while not WorkerThreadPool.is_task_completed(task):
 		await get_tree().process_frame
 	WorkerThreadPool.wait_for_task_completion(task)
@@ -146,6 +152,8 @@ func start_solo(mode: String = "city") -> Error:
 
 func start_server(port: int = DEFAULT_PORT, dedicated: bool = false, mode: String = "city", websocket: bool = false) -> Error:
 	disconnect_peer(false)
+	if dedicated:
+		match_options = _cmdline_options()
 	var err: Error = _create_world(mode)
 	if err != OK:
 		return err
@@ -236,7 +244,7 @@ func _create_world(mode: String = "city") -> Error:
 	_prepared = null
 	if state == null or state.mode != mode:
 		state = WorldStateScript.new()
-		if not state.initialize(mode, _new_world_seed()):
+		if not state.initialize(mode, _new_world_seed(), match_options):
 			state = null
 	if state == null:
 		connection_status_changed.emit("Ошибка данных: проверьте data/*.json", false, false, -1)
@@ -247,6 +255,16 @@ func _create_world(mode: String = "city") -> Error:
 	sim_speed = 1
 	_reset_session_tables(state.max_players())
 	return OK
+
+
+# "--match={...}" on a dedicated server: the room's settings (unknown or wrong values fall back to defaults).
+static func _cmdline_options() -> Dictionary:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--match="):
+			var v: Variant = JSON.parse_string(arg.trim_prefix("--match="))
+			if v is Dictionary:
+				return v
+	return {}
 
 
 # A new «Регионы» map for every match. "--seed=N" repeats a map (its number is on the region map).

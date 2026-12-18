@@ -77,5 +77,13 @@
   "_crate": "Plant a crate: dirty money only, cooldown per player. The victim's heat in that region rises by heat; nobody learns who did it.",
   "crate": {"cost": 300, "cooldown_sec": 240, "heat": 40},
   "_goal": "Goal of an MVP match: the first player with a town hall of hall_level and money clean dollars wins (the game goes on).",
-  "goal": {"hall_level": 2, "money": 10000}
+  "goal": {"hall_level": 2, "money": 10000},
+  "_match_options": "Match settings chosen in the menu before a «Регионы» game (src/sim/match_options.gd). choices = what the menu offers, default = what a game gets without settings. regions 0 = random from world_map.json region_count; otherwise the map is scaled so every region keeps its size (base_regions at the size of world_map.json). police multiplies how fast heat builds up in every region. goal: none = sandbox.",
+  "match_options": {
+    "start_money": {"default": 4000, "choices": [2000, 4000, 8000, 15000]},
+    "start_wood": {"default": 40, "choices": [20, 40, 80, 150]},
+    "regions": {"default": 0, "min": 4, "max": 12, "base_regions": 11},
+    "police": {"default": 1.0, "choices": [0.6, 1.0, 1.5]},
+    "goal": {"default": "short", "choices": {"none": {}, "short": {"hall_level": 2, "money": 10000}, "long": {"hall_level": 3, "money": 30000}}}
+  }
 }

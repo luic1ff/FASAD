@@ -258,6 +258,8 @@ static func _recover_market(state: WorldStateScript) -> void:
 
 static func goal_progress(state: WorldStateScript, pid: int) -> Dictionary:
 	var goal: Dictionary = state.data.reg_dict("goal")
+	if goal.is_empty(): # sandbox match: no goal
+		return {}
 	var level: int = 0
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var

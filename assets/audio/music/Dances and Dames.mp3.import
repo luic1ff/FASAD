@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://dsrjkxmfyewbg"
+path="res://.godot/imported/Dances and Dames.mp3-3f0eddc5fbc7a39ed68e01463738c065.mp3str"
+
+[deps]
+
+source_file="res://assets/audio/music/Dances and Dames.mp3"
+dest_files=["res://.godot/imported/Dances and Dames.mp3-3f0eddc5fbc7a39ed68e01463738c065.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

@@ -18,7 +18,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (texture(tiles_sharp, UV).a < 0.5) {
+	if (texture(tiles, UV).a < 0.5) { // linear alpha: a smooth coastline instead of tile steps
 		discard;
 	}
 	vec3 c = texture(tiles, UV).rgb;

@@ -1,0 +1,19 @@
+[remap]
+
+importer="mp3"
+type="AudioStreamMP3"
+uid="uid://6n3vcqqwbg28"
+path="res://.godot/imported/Jazz Brunch.mp3-af9ace8ce90213c8d8514d1c41b986bf.mp3str"
+
+[deps]
+
+source_file="res://assets/audio/music/Jazz Brunch.mp3"
+dest_files=["res://.godot/imported/Jazz Brunch.mp3-af9ace8ce90213c8d8514d1c41b986bf.mp3str"]
+
+[params]
+
+loop=false
+loop_offset=0
+bpm=0
+beat_count=0
+bar_beats=4

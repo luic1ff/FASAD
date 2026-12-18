@@ -1504,6 +1504,8 @@ func _refresh_underworld(me: Dictionary, snap: Dictionary) -> void:
 		var cash_ok: bool = int(g["money"]) >= int(g["need_money"])
 		_goal_lbl.text = "Цель: ратуша %d ур. (%s) и $%s чистыми (%s)%s" % [int(g["need_level"]), "есть" if lvl_ok else "сейчас %d" % int(g["hall_level"]), _money_str(int(g["need_money"])), "есть" if cash_ok else "%d%%" % clampi(roundi(100.0 * float(g["money"]) / maxf(1.0, float(g["need_money"]))), 0, 99), ("\nПобедил игрок %d" % (winner + 1)) if winner >= 0 else ""]
 		_goal_lbl.add_theme_color_override("font_color", GOOD if winner == int(_view.get("local_player_id")) else MUTED)
+	else:
+		_goal_lbl.text = "Свободная игра: цели нет"
 	var show: bool = (_cases_open or serious) and not cases.is_empty()
 	var key: String = str(show) + str(cases) + str(me.get("dirty", 0))
 	if key != _cases_key:

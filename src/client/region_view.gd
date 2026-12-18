@@ -84,6 +84,7 @@ var _labels: Array[Label3D] = []
 var _saved_cam: Dictionary = {}
 var ground_image: Image = null # one texel per tile: the minimap and the region map draw it
 var ground_texture: ImageTexture = null
+var _shore_tex: ImageTexture = null # water texels: distance to land (0 at the beach, 1 open sea); the water shader reads it
 
 
 func _ready() -> void:
@@ -217,6 +218,11 @@ func _build_ground(parent: Node3D) -> void:
 	var tints: Array[Color] = []
 	for r in range(map.district_count()):
 		tints.append(Color(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * tint_amp)
+	var coast: Dictionary = _coast_fields()
+	var land_d: PackedByteArray = coast["land_d"]
+	var rocky: PackedByteArray = coast["rocky"]
+	var sand: Color = _col(cfg.get("sand", []), Color(0.8, 0.72, 0.52))
+	var stone: Color = _col(cfg.get("shore_rock", []), Color(0.36, 0.37, 0.38))
 	for y in range(map.height):
 		for x in range(map.width):
 			var t: Vector2i = Vector2i(x, y)
@@ -231,6 +237,12 @@ func _build_ground(parent: Node3D) -> void:
 			var c: Color = woods if map.forest_at(t) else land
 			if region >= 0:
 				c = Color(c.r + tints[region].r, c.g + tints[region].g, c.b + tints[region].b)
+			var ld: int = int(land_d[y * map.width + x])
+			if ld > 0: # the beach: sand (or stones on a rocky coast) fading into the grass
+				var is_rock: bool = rocky[y * map.width + x] == 1
+				var k: float = ([0.0, 1.0, 0.75, 0.35] if is_rock else [0.0, 1.0, 0.6, 0.22])[ld]
+				var shore_c: Color = stone if is_rock else sand
+				c = c.lerp(shore_c, k)
 			var dep: String = map.deposit_at(t)
 			if dep != "":
 				c = dep_colors.get(dep, c)
@@ -285,6 +297,136 @@ func _build_ground(parent: Node3D) -> void:
 	smi.position = Vector3(0, -0.2, 0)
 	smi.scale = Vector3(1.0, 1.0, 1.0)
 	parent.add_child(smi)
+	# Wet sand and stone under the land edge (the skirt), smooth instead of tile steps.
+	var skirt_m: StandardMaterial3D = skirt.material as StandardMaterial3D
+	skirt_m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	skirt_m.albedo_color = Color(0.62, 0.56, 0.44)
+	_shore_tex = ImageTexture.create_from_image(coast["shore"])
+	_build_boulders(parent, rocky, coast["water_d"])
+
+
+# Coast fields from the map: land_d = 1..3 tiles from water (0 elsewhere); rocky = 1 where that coast is
+# stone (next to a mountain, or a stretch the coast noise picks); water_d = tiles from land for water;
+# shore = the same as an R8 image for the water shader (foam at the beach, turquoise shallows).
+func _coast_fields() -> Dictionary:
+	var w: int = map.width
+	var h: int = map.height
+	var land_d: PackedByteArray = PackedByteArray()
+	land_d.resize(w * h)
+	var water_d: PackedByteArray = PackedByteArray()
+	water_d.resize(w * h)
+	water_d.fill(255)
+	var rocky: PackedByteArray = PackedByteArray()
+	rocky.resize(w * h)
+	var noise: FastNoiseLite = FastNoiseLite.new()
+	noise.seed = map.world_seed + 5
+	noise.frequency = 0.035
+	var front: Array[Vector2i] = []
+	var wfront: Array[Vector2i] = []
+	for y in range(h):
+		for x in range(w):
+			var t: Vector2i = Vector2i(x, y)
+			var tr: int = map.terrain_at(t)
+			if tr == CityMapScript.SEA or tr == CityMapScript.RIVER:
+				for d in CityMapScript.DIRS:
+					var n: int = map.terrain_at(t + d)
+					if n == CityMapScript.LAND or n == CityMapScript.MOUNTAIN:
+						water_d[y * w + x] = 1
+						wfront.append(t)
+						break
+			elif tr == CityMapScript.LAND:
+				for d in CityMapScript.DIRS:
+					var n2: int = map.terrain_at(t + d)
+					if n2 == CityMapScript.SEA or n2 == CityMapScript.RIVER:
+						land_d[y * w + x] = 1
+						front.append(t)
+						break
+	for step in range(2, 4): # beach width: 3 tiles of sand into grass
+		var next: Array[Vector2i] = []
+		for t in front:
+			for d in CityMapScript.DIRS:
+				var n: Vector2i = t + d
+				if map.is_land(n) and land_d[n.y * w + n.x] == 0:
+					land_d[n.y * w + n.x] = step
+					next.append(n)
+		front = next
+	for step in range(2, 17): # open water: 16 tiles from the beach is deep sea
+		var next2: Array[Vector2i] = []
+		for t in wfront:
+			for d in CityMapScript.DIRS:
+				var n: Vector2i = t + d
+				if map.in_bounds(n) and water_d[n.y * w + n.x] == 255:
+					var tr2: int = map.terrain_at(n)
+					if tr2 == CityMapScript.SEA or tr2 == CityMapScript.RIVER:
+						water_d[n.y * w + n.x] = step
+						next2.append(n)
+		wfront = next2
+	var shore: Image = Image.create(w, h, false, Image.FORMAT_R8)
+	for y in range(h):
+		for x in range(w):
+			var i: int = y * w + x
+			var wd: int = int(water_d[i])
+			shore.set_pixel(x, y, Color(0.0 if map.is_land(Vector2i(x, y)) or map.is_mountain(Vector2i(x, y)) else clampf(float(mini(wd, 16)) / 16.0, 0.0, 1.0), 0, 0))
+			if land_d[i] == 0:
+				continue
+			var t: Vector2i = Vector2i(x, y)
+			var near_rock: bool = false
+			for dy in range(-3, 4):
+				for dx in range(-3, 4):
+					if map.is_mountain(t + Vector2i(dx, dy)):
+						near_rock = true
+			var on_river: bool = false
+			for d in CityMapScript.DIRS:
+				if map.terrain_at(t + d) == CityMapScript.RIVER:
+					on_river = true
+			# Sea cliffs: mountains at the water, and some stretches of the sea coast; rivers keep sandy banks.
+			if near_rock or (not on_river and noise.get_noise_2d(float(x), float(y)) > 0.25):
+				rocky[i] = 1
+	return {"land_d": land_d, "water_d": water_d, "rocky": rocky, "shore": shore}
+
+
+# Boulders in the surf under a rocky coast: low-poly stones on the water tiles next to it.
+func _build_boulders(parent: Node3D, rocky: PackedByteArray, water_d: PackedByteArray) -> void:
+	var w: int = map.width
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = map.world_seed + 11
+	var xforms: Array[Transform3D] = []
+	for y in range(map.height):
+		for x in range(w):
+			if water_d[y * w + x] != 1:
+				continue
+			var t: Vector2i = Vector2i(x, y)
+			var by_rock: bool = false
+			for d in CityMapScript.DIRS:
+				var n: Vector2i = t + d
+				if map.is_mountain(n) or (map.is_land(n) and rocky[n.y * w + n.x] == 1):
+					by_rock = true
+			if not by_rock or map.terrain_at(t) == CityMapScript.RIVER:
+				continue
+			for _k in range(rng.randi_range(2, 4)):
+				var s: float = rng.randf_range(0.45, 1.3)
+				var basis: Basis = Basis(Vector3.UP, rng.randf() * TAU).rotated(Vector3.RIGHT, rng.randf_range(-0.4, 0.4))
+				basis = basis.scaled(Vector3(s * rng.randf_range(1.0, 1.6), s * rng.randf_range(0.6, 1.0), s))
+				var p: Vector3 = tile_to_world(Vector2(t)) + Vector3(rng.randf_range(-0.8, 0.8), WATER_Y + 0.05, rng.randf_range(-0.8, 0.8))
+				xforms.append(Transform3D(basis, p))
+	if xforms.is_empty():
+		return
+	var stone_mesh: SphereMesh = SphereMesh.new()
+	stone_mesh.radial_segments = 7
+	stone_mesh.rings = 4
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.albedo_color = Color(0.46, 0.45, 0.42)
+	smat.roughness = 0.95
+	stone_mesh.material = smat
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = stone_mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	parent.add_child(mmi)
 
 
 func _build_water(parent: Node3D) -> void:
@@ -293,6 +435,19 @@ func _build_water(parent: Node3D) -> void:
 	mat.shader = WATER_SHADER
 	var col: Array = cfg.get("color", [0.06, 0.16, 0.24])
 	mat.set_shader_parameter("color", Color(float(col[0]), float(col[1]), float(col[2])))
+	if _shore_tex != null:
+		mat.set_shader_parameter("shore", _shore_tex)
+		mat.set_shader_parameter("map_size", Vector2(float(map.width), float(map.height)) * TILE)
+	var fnoise: FastNoiseLite = FastNoiseLite.new()
+	fnoise.seed = 31
+	fnoise.frequency = 0.03
+	fnoise.fractal_octaves = 4
+	var ftex: NoiseTexture2D = NoiseTexture2D.new()
+	ftex.width = 256
+	ftex.height = 256
+	ftex.seamless = true
+	ftex.noise = fnoise
+	mat.set_shader_parameter("foam_noise", ftex)
 	for i in range(2):
 		var noise: FastNoiseLite = FastNoiseLite.new()
 		noise.seed = 1927 + i
@@ -307,7 +462,8 @@ func _build_water(parent: Node3D) -> void:
 		tex.noise = noise
 		mat.set_shader_parameter("normal_a" if i == 0 else "normal_b", tex)
 	var plane: PlaneMesh = PlaneMesh.new()
-	plane.size = Vector2(float(map.width), float(map.height)) * TILE * 1.6
+	plane.size = Vector2(float(map.width), float(map.height)) * TILE * 6.0 # the sea reaches the horizon
+	plane.subdivide_width = 0
 	plane.material = mat
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = plane
