@@ -14,7 +14,8 @@ COPY game/ /opt/fasad/
 COPY lobby/ /opt/lobby/
 
 # Warm the project once so every room starts fast (scripts parsed, .godot cache written).
-RUN chmod +x /opt/godot/godot && /opt/godot/godot --headless --path /opt/fasad --import || true
+RUN chmod +x /opt/godot/godot && (/opt/godot/godot --headless --path /opt/fasad --import || true) \
+    && chown -R node:node /tmp /opt/fasad
 
 USER node
 EXPOSE 8080
