@@ -464,9 +464,22 @@ func _refresh_top(me: Dictionary, snap: Dictionary, region: int) -> void:
 			mats.append(g)
 	var counts: Array[int] = [0, 0, 0, 0]
 	var residents: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var short: Array[int] = [0, 0, 0, 0] # hands your buildings want but do not get, per tier
+	var idle_bld: Array[int] = [0, 0, 0, 0]
+	var me_id: int = int(_view.get("local_player_id"))
+	for e_var0 in snap.get("buildings", []):
+		var e0: Dictionary = e_var0
+		if int(e0["owner"]) != me_id or bool(e0.get("paused", false)) or bool(e0.get("blueprint", false)):
+			continue
+		var d0: Dictionary = _data.building_def(str(e0.get("type", "")))
+		var want: int = int(d0.get("workers", 0))
+		if want > 0 and int(e0.get("staff", want)) < want:
+			var wt: int = clampi(int(d0.get("workforce", 0)), 0, 3)
+			short[wt] += want - int(e0.get("staff", 0))
+			idle_bld[wt] += 1
 	for e_var in snap.get("buildings", []):
 		var e: Dictionary = e_var
-		if int(e["owner"]) == int(_view.get("local_player_id")) and e.has("tier"):
+		if int(e["owner"]) == me_id and e.has("tier"):
 			var t: int = clampi(int(e["tier"]), 0, 3)
 			counts[t] += 1
 			residents[t] += float(e.get("residents", 0.0))
@@ -508,21 +521,34 @@ func _refresh_top(me: Dictionary, snap: Dictionary, region: int) -> void:
 		var lbl: Label = chip2.get_node_or_null("N") as Label
 		if lbl != null:
 			lbl.text = str(int(goods.get(str(chip2.get_meta("good")), 0)))
+	# Like Anno: the chip shows FREE hands of each tier (what you can still staff); hover for the rest.
 	var wf: Array = me.get("workforce", [])
 	for tchip2 in _tiers_row.get_children():
 		var t3: int = int(tchip2.get_meta("tier"))
 		var tl2: Label = tchip2.get_node_or_null("N") as Label
+		var all_h: int = int(wf[t3][0]) if t3 < wf.size() else 0
+		var used_h: int = int(wf[t3][1]) if t3 < wf.size() else 0
+		var free_h: int = all_h - used_h
+		var name_t: String = str(_data.region_tier(t3).get("name", ""))
 		if tl2 != null:
-			tl2.text = str(roundi(residents[t3]))
-		var hands: String = ""
-		if t3 < wf.size():
-			hands = "\nРабочие руки: заняты %d из %d" % [int(wf[t3][1]), int(wf[t3][0])]
-		tchip2.tooltip_text = "%s: %d жителей в %d домах%s" % [str(_data.region_tier(t3).get("name", "")), roundi(residents[t3]), counts[t3], hands]
-		if tl2 != null: # all hands of this tier busy: new buildings of this tier will stand idle
-			var full: bool = t3 < wf.size() and int(wf[t3][0]) > 0 and int(wf[t3][1]) >= int(wf[t3][0])
-			tl2.add_theme_color_override("font_color", BAD if full else TEXT)
-			if full:
-				tchip2.tooltip_text += "\nВсе руки заняты — новым зданиям не хватит рабочих. Стройте дома."
+			tl2.text = ("−%d" % short[t3]) if short[t3] > 0 else str(maxi(free_h, 0))
+			tl2.add_theme_color_override("font_color", BAD if short[t3] > 0 else (MID if free_h <= 0 else GOOD))
+		var tip: PackedStringArray = []
+		tip.append("%s — свободные рабочие руки" % name_t)
+		tip.append("")
+		tip.append("Свободно:  %d" % maxi(free_h, 0))
+		tip.append("Работают:  %d" % used_h)
+		tip.append("Всего рук: %d" % all_h)
+		if short[t3] > 0:
+			tip.append("Не хватает: %d (простаивает зданий: %d)" % [short[t3], idle_bld[t3]])
+		tip.append("")
+		tip.append("Жителей в этом регионе: %d в %d домах" % [roundi(residents[t3]), counts[t3]])
+		tip.append("Руки общие на все ваши регионы: каждый житель даёт %s руки." % str(_data.reg_f("workforce_per_resident")))
+		if short[t3] > 0:
+			tip.append("Стройте дома (%s) или поставьте лишнее здание на паузу." % name_t)
+		elif free_h <= 0:
+			tip.append("Свободных рук нет: следующему зданию этого уровня не хватит рабочих.")
+		tchip2.tooltip_text = "\n".join(tip)
 
 
 const NOON: float = 13.0
