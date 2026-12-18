@@ -5,7 +5,7 @@ extends RefCounted
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 
-const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes"]
+const STAT_CATEGORIES: Array[String] = ["sales", "upkeep", "construction", "wages", "dirty", "laundered", "taxes", "trade"]
 const STAT_WINDOW_SEC: int = 60
 
 # Investigation stages (per player per district).
@@ -32,6 +32,11 @@ class PlayerState:
 	var workforce_used: PackedInt32Array = PackedInt32Array()
 	var tax_debt: float = 0.0
 	var riot_event_tick: int = -100000
+	# «Регионы» MVP: truck routes between your storehouses ({src, dst, good, target}), the next tick a crate
+	# may be planted, and whether this player reached the match goal.
+	var routes: Array[Dictionary] = []
+	var crate_ready_tick: int = 0
+	var goal_done: bool = false
 
 
 class BuildingState:
@@ -82,6 +87,9 @@ class BuildingState:
 	var covered: bool = false # a working market reaches the house
 	# «Регионы» planning mode: a blueprint stands on the map but does nothing until it is built.
 	var blueprint: bool = false
+	# «Регионы» MVP: a trade post's orders (good -> units to keep in your storehouses); a store's fractional sales.
+	var trade: Dictionary = {}
+	var store_acc: float = 0.0
 
 	func stock_of(good: String) -> int:
 		return int(stock.get(good, 0))
@@ -142,6 +150,7 @@ class DistrictState:
 	var case_stage: PackedInt32Array = PackedInt32Array()
 	var case_timer: PackedInt32Array = PackedInt32Array() # seconds left for a check or a search
 	var case_target: PackedInt32Array = PackedInt32Array() # building id the inspector / warrant is about
+	var heat_src: Array[Dictionary] = [] # player -> {source: heat added, decaying}: where the heat comes from
 
 	func satisfaction(good: String) -> float:
 		var d: float = float(demand_acc.get(good, 0.0))
@@ -155,6 +164,9 @@ var map: CityMapScript = null
 var mode: String = GameDataScript.MODE_CITY
 # «Регионы»: goods flowing from storehouses to houses, key "pid|region|good" -> PackedFloat64Array [acc, supplied, demanded].
 var pool: Dictionary = {}
+# «Регионы»: the neutral trader's price factor per good, shared by all players; the first player to reach the goal.
+var market: Dictionary = {}
+var winner: int = -1
 var _dug_cache: Dictionary = {} # pid -> [dig_version, Array]
 var tick_number: int = 0
 var players: Array[PlayerState] = []
@@ -185,6 +197,12 @@ func initialize(game_mode: String = GameDataScript.MODE_CITY) -> bool:
 		return false
 	pool.clear()
 	_dug_cache.clear()
+	market.clear()
+	winner = -1
+	if is_regions():
+		var trader: Dictionary = data.reg_dict("trader")
+		for g in (trader.get("goods", {}) as Dictionary).keys():
+			market[str(g)] = float(trader.get("start", 1.0))
 
 	tick_number = 0
 	_next_id = 1
@@ -235,6 +253,8 @@ func initialize(game_mode: String = GameDataScript.MODE_CITY) -> bool:
 		d.case_timer.resize(players.size())
 		d.case_target.resize(players.size())
 		d.case_target.fill(-1)
+		for _p in range(players.size()):
+			d.heat_src.append({})
 		districts.append(d)
 	return true
 
@@ -475,7 +495,7 @@ func under_block_reason(pid: int, type_id: String, anchor: Vector2i, rot: int) -
 		var names: PackedStringArray = []
 		for ft in fronts:
 			names.append(str(data.building_def(ft).get("name", ft)))
-		return "нужен вход: поставьте под своей лавкой (%s)" % ", ".join(names)
+		return "нужен вход: поставьте под своим магазином (%s)" % ", ".join(names)
 	return ""
 
 
@@ -734,4 +754,4 @@ func unlock_block_reason(pid: int, type_id: String) -> String:
 		return ""
 	if is_regions():
 		return "откроется, когда у вас будет дом жителей «%s»" % str(data.region_tier(need - 1).get("name", ""))
-	return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))
+	return "откроется, когда у вас будет магазин у жителей «%s»" % str(data.tier(need - 1).get("name", ""))

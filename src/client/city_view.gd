@@ -1513,7 +1513,7 @@ func _preview_dig(a: Vector2i, b: Vector2i) -> void:
 func _unlock_reason(type_id: String, me: Dictionary) -> String:
 	var need: int = data.unlock_tier(type_id)
 	if need > int(me.get("unlocked_tier", 1)):
-		return "откроется, когда у вас будет лавка у жителей «%s»" % str(data.tier(need - 1).get("name", ""))
+		return "откроется, когда у вас будет магазин у жителей «%s»" % str(data.tier(need - 1).get("name", ""))
 	return ""
 
 
@@ -1537,7 +1537,7 @@ func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
 			if not above.is_empty() and int(above["owner"]) == local_player_id and fronts.has(str(above["type"])):
 				door = true
 	if not door:
-		return "нужен вход: под своей лавкой (%s)" % ", ".join(_names(fronts))
+		return "нужен вход: под своим магазином (%s)" % ", ".join(_names(fronts))
 	if int(me.get("money", 0)) + int(me.get("dirty", 0)) < roundi(float(data.building_def(type_id).get("cost", 0))):
 		return "не хватает денег"
 	return ""

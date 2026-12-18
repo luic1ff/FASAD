@@ -120,7 +120,7 @@
     "description": "Шьёт одежду из шерсти. Одежда нужна всем жителям."
   },
   "corn_farm": {
-    "short": "Кукуруза", "group": "raw", "chain": "canned", "unlock_tier": 2,
+    "short": "Кукуруза", "group": "raw", "chain": "canned",
     "name": "Кукурузное поле", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 150, "materials": {"wood": 3}, "upkeep_per_min": 2, "storage": 16,
     "recipe": {"inputs": {}, "outputs": {"corn": 4}, "cycle_sec": 20},
@@ -201,7 +201,7 @@
   },
   "bottling": {
     "short": "Газировка", "group": "factory", "chain": "soda", "unlock_tier": 3,
-    "name": "Разливочный завод", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 1,
+    "name": "Завод газировки", "size": [2, 1], "zone": "outer", "workers": 4, "workforce": 1,
     "cost": 500, "materials": {"brick": 6, "steel": 2}, "upkeep_per_min": 8, "storage": 16,
     "recipe": {"inputs": {"fruit": 3}, "outputs": {"soda": 3}, "cycle_sec": 12},
     "color": [0.4, 0.6, 0.85], "height": 1.5,
@@ -222,5 +222,27 @@
     "recipe": {"inputs": {"tobacco": 3}, "outputs": {"cigars": 3}, "cycle_sec": 15},
     "color": [0.55, 0.35, 0.25], "height": 1.6,
     "description": "Сигары для Богачей. Работают Служащие."
+  },
+  "saloon": {
+    "short": "Бар", "group": "home",
+    "name": "Бар", "size": [2, 1], "zone": "inner", "workers": 2, "workforce": 0,
+    "cost": 250, "materials": {"wood": 6}, "upkeep_per_min": 4, "storage": 0, "launder_base_per_min": 60,
+    "color": [0.55, 0.3, 0.2], "height": 1.1,
+    "description": "Законный бар. Включите в нём «Отмывание», чтобы грязные деньги стали чистыми. Под баром можно открыть подпольный бар."
+  },
+  "general_store": {
+    "short": "Магазин", "group": "home",
+    "name": "Магазин", "size": [1, 1], "zone": "inner", "workers": 2, "workforce": 0,
+    "cost": 200, "materials": {"wood": 4}, "upkeep_per_min": 3, "storage": 0, "launder_base_per_min": 25, "store": true,
+    "color": [0.7, 0.55, 0.35], "height": 1.0,
+    "description": "Продаёт жителям лишний хлеб, одежду и консервы с ваших складов в этом регионе, если там их больше запаса. Выручка — чистые деньги, а ещё через магазин можно отмывать."
+  },
+  "trade_post": {
+    "short": "Торговец", "group": "hall",
+    "name": "Торговый пост", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
+    "cost": 300, "materials": {"wood": 8}, "upkeep_per_min": 4, "storage": 30, "trader": true,
+    "sells": ["wood", "brick", "bread", "clothes", "canned", "coal", "steel", "glass", "concrete"],
+    "color": [0.6, 0.5, 0.3], "height": 1.2,
+    "description": "Нейтральный торговец скупает излишки за чистые деньги. Выберите в нём товары и сколько оставлять на складах. Цена общая для всех игроков: чем больше везут, тем дешевле."
   }
 }

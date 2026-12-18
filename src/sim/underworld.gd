@@ -7,6 +7,7 @@ const WorldStateScript = preload("res://src/sim/world_state.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 
 const REVENUE_SMOOTH_SEC: float = 30.0
+const HEAT_SRC_WINDOW_SEC: float = 60.0 # «откуда жар» remembers about the last minute
 
 
 static func update(state: WorldStateScript) -> void:
@@ -62,7 +63,7 @@ static func _launder(state: WorldStateScript) -> void:
 		if b.launder >= 2: # the part above the limit is what the books cannot explain
 			var over: float = float(amount) * (1.0 - 1.0 / over_factor)
 			var d: WorldStateScript.DistrictState = state.districts[b.district]
-			d.heat[b.owner] = minf(100.0, d.heat[b.owner] + over * data.bal_f("heat_launder_over_per_dollar") * d.police)
+			add_heat(d, b.owner, over * data.bal_f("heat_launder_over_per_dollar") * d.police, "launder")
 
 
 # ---------------------------------------------------------------- heat
@@ -79,7 +80,7 @@ static func _heat(state: WorldStateScript) -> void:
 		var per_min: float = float(data.building_def(b.type_id).get("heat_per_min", 0.0))
 		if per_min > 0.0 and b.running and not b.paused: # the smell of a working still
 			var d: WorldStateScript.DistrictState = state.districts[b.district]
-			d.heat[b.owner] = minf(100.0, d.heat[b.owner] + per_min / 60.0 * d.police * phase_f)
+			add_heat(d, b.owner, per_min / 60.0 * d.police * phase_f, "still")
 	var truck_sec: float = data.bal_f("heat_truck_per_min") / 60.0
 	for t_var in state.trucks.values():
 		var t: WorldStateScript.TruckState = t_var
@@ -88,12 +89,30 @@ static func _heat(state: WorldStateScript) -> void:
 		var di: int = state.map.district_at(t.tile)
 		if di >= 0: # a truck that smells of booze, seen by whoever is on the street
 			var d2: WorldStateScript.DistrictState = state.districts[di]
-			d2.heat[t.owner] = minf(100.0, d2.heat[t.owner] + truck_sec * d2.police * phase_f)
+			add_heat(d2, t.owner, truck_sec * d2.police * phase_f, "trucks")
 	var decay: float = data.bal_f("heat_decay_per_min") / 60.0
 	var ratio: float = data.bal_f("heat_decay_ratio_per_min") / 60.0
+	var src_keep: float = exp(-1.0 / HEAT_SRC_WINDOW_SEC)
 	for d3 in state.districts:
 		for p in range(d3.heat.size()):
 			d3.heat[p] = clampf(d3.heat[p] - decay - ratio * d3.heat[p], 0.0, 100.0)
+			if p < d3.heat_src.size():
+				var srcs: Dictionary = d3.heat_src[p]
+				for k in srcs.keys():
+					srcs[k] = float(srcs[k]) * src_keep
+					if float(srcs[k]) < 0.01:
+						srcs.erase(k)
+
+
+# Heat for one player in one district, remembered by source ("still", "sales", "trucks", "launder", "crate")
+# so the panel can say where it comes from.
+static func add_heat(d: WorldStateScript.DistrictState, pid: int, amount: float, source: String) -> void:
+	if pid < 0 or pid >= d.heat.size() or amount <= 0.0:
+		return
+	d.heat[pid] = minf(100.0, d.heat[pid] + amount)
+	if pid < d.heat_src.size():
+		var srcs: Dictionary = d.heat_src[pid]
+		srcs[source] = float(srcs.get(source, 0.0)) + amount
 
 
 # ---------------------------------------------------------------- tunnels

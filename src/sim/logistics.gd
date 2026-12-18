@@ -27,6 +27,9 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 		if t.owner == pid and t.is_idle():
 			idle.append(t)
 
+	# 0) «Регионы»: standing routes between your storehouses come first
+	_routes(state, pid, idle)
+
 	# 1) pull requests, most starved buildings first (stable by id), so scarce goods are shared
 	var requests: Array[Dictionary] = []
 	for b_var in state.buildings.values():
@@ -37,7 +40,10 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 		b.issue_good = ""
 		if b.paused or b.blueprint or (b.under and not state.has_hatch(b)):
 			continue
+		var trader: bool = bool(data.building_def(b.type_id).get("trader", false))
 		for good in data.requests_of(b.type_id):
+			if trader and not b.trade.has(good): # a trade post takes only the goods you put on sale
+				continue
 			var need: int = state.free_space(b, good)
 			var have: int = b.stock_of(good) + int(b.reserved_in.get(good, 0))
 			if need <= 0 or (need < min_load and have > 0):
@@ -59,7 +65,7 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 			if not waiting:
 				_set_issue(b, "short_supply" if _has_producer(state, b, good) else "no_source", good)
 			continue
-		var amount: int = mini(mini(truck_cap, need), source.available(good))
+		var amount: int = mini(mini(truck_cap, need), _spare(state, source, b, good))
 		if amount < min_load and have > 0:
 			continue
 		if idle.is_empty():
@@ -97,6 +103,42 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 				_assign(state, truck2, b, dest, good, amount)
 
 
+# What a source may give this destination: a storehouse keeps the trade post's reserve for its town.
+static func _spare(state: WorldStateScript, src: WorldStateScript.BuildingState, dest: WorldStateScript.BuildingState, good: String) -> int:
+	var n: int = src.available(good)
+	if bool(state.data.building_def(dest.type_id).get("trader", false)) and state.data.is_storage(src.type_id):
+		n -= int(dest.trade.get(good, 0))
+	return maxi(0, n)
+
+
+# Routes: carry a good from one storehouse to another while the destination holds fewer than target.
+static func _routes(state: WorldStateScript, pid: int, idle: Array[WorldStateScript.TruckState]) -> void:
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	var truck_cap: int = state.data.bal_i("truck_capacity")
+	var min_load: int = state.data.bal_i("min_truck_load")
+	for r in p.routes:
+		if idle.is_empty():
+			return
+		var src: WorldStateScript.BuildingState = state.buildings.get(int(r["src"]), null)
+		var dst: WorldStateScript.BuildingState = state.buildings.get(int(r["dst"]), null)
+		var good: String = str(r["good"])
+		if src == null or dst == null or src.owner != pid or dst.owner != pid or src.blueprint or dst.blueprint:
+			continue
+		if src.access.x < 0 or dst.access.x < 0 or not state.map.same_network(src.access, dst.access):
+			r["issue"] = "no_road"
+			continue
+		var short: int = int(r["target"]) - dst.stock_of(good) - int(dst.reserved_in.get(good, 0))
+		var amount: int = mini(mini(truck_cap, short), mini(src.available(good), state.free_space(dst, good)))
+		if amount < mini(min_load, short) or amount <= 0:
+			r["issue"] = "" if short <= 0 else "empty"
+			continue
+		var truck: WorldStateScript.TruckState = _take_nearest(state, idle, src.access)
+		if truck == null:
+			return
+		r["issue"] = ""
+		_assign(state, truck, src, dst, good, amount)
+
+
 static func _set_issue(b: WorldStateScript.BuildingState, issue: String, good: String) -> void:
 	if b.logistics_issue == "":
 		b.logistics_issue = issue
@@ -120,6 +162,8 @@ static func _best_source(state: WorldStateScript, dest: WorldStateScript.Buildin
 		if not data.offers_of(b.type_id).has(good):
 			continue
 		if dest_is_storage and data.is_storage(b.type_id):
+			continue
+		if _spare(state, b, dest, good) <= 0:
 			continue
 		var score: int = state.map.path_length(b.access, dest.access) # by road, not as the crow flies
 		if b.available(good) < min_load:

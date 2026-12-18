@@ -166,6 +166,60 @@ func _demo_regions(view: Node) -> void:
 		elif arg.begins_with("--mode="):
 			await get_tree().create_timer(0.5).timeout
 			view.call("set_mode", "build", arg.trim_prefix("--mode="))
+		elif arg == "--mafia": # screenshots: a saloon with a speakeasy below, a still, tunnels, dirty money and heat
+			await _demo_mafia(net, ws, home)
+		elif arg == "--under":
+			await get_tree().create_timer(1.0).timeout
+			view.call("set_underground", true)
+		elif arg.begins_with("--select="):
+			var s2: PackedStringArray = arg.trim_prefix("--select=").split(",")
+			await get_tree().create_timer(1.0).timeout
+			var saloon: Object = _first_of(ws, "saloon")
+			var base: Vector2i = (saloon.get("tile") as Vector2i) if saloon != null else home
+			view.call("select_tile", base + Vector2i(int(s2[0]), int(s2[1])))
+
+
+func _first_of(ws: Object, type_id: String) -> Object:
+	for b_var in (ws.get("buildings") as Dictionary).values():
+		if str((b_var as Object).get("type_id")) == type_id and int((b_var as Object).get("owner")) == 0:
+			return b_var
+	return null
+
+
+func _demo_mafia(net: Node, ws: Object, home: Vector2i) -> void:
+	await get_tree().create_timer(2.0).timeout
+	var site: Dictionary = _region_site(ws, "saloon", home + Vector2i(2, -2))
+	if site.is_empty():
+		return
+	net.call("submit_intent", "build", {"building_id": "saloon", "x": site["x"], "y": site["y"], "rot": site["rot"]})
+	await _frames(3)
+	var saloon: Object = _first_of(ws, "saloon")
+	if saloon == null:
+		return
+	var t0: Vector2i = saloon.get("tile")
+	for dx in range(-6, 2):
+		ws.call("dig", 0, t0 + Vector2i(dx, 0))
+		ws.call("dig", 0, t0 + Vector2i(dx, 1))
+	for dy in range(1, 5):
+		ws.call("dig", 0, t0 + Vector2i(-6, dy))
+	ws.set("dig_version", int(ws.get("dig_version")) + 1)
+	var bar: Object = ws.call("add_under", 0, "speakeasy", t0, 0)
+	ws.call("add_under", 0, "still", t0 + Vector2i(-2, 0), 0)
+	ws.call("add_under", 0, "mash_vat", t0 + Vector2i(-4, 0), 0)
+	ws.call("add_under", 0, "stash", t0 + Vector2i(-6, 1), 0)
+	(bar.get("stock") as Dictionary)["moonshine"] = 14
+	ws.set("nets_dirty", true)
+	var p0: Object = (ws.get("players") as Array)[0]
+	p0.set("dirty", 1450)
+	saloon.set("launder", 1)
+	var d: Object = (ws.get("districts") as Array)[int(saloon.get("district"))]
+	(d.get("heat") as PackedFloat32Array)[0] = 42.0
+	var heat: PackedFloat32Array = d.get("heat")
+	heat[0] = 42.0
+	d.set("heat", heat)
+	((d.get("heat_src") as Array)[0] as Dictionary)["still"] = 14.0
+	((d.get("heat_src") as Array)[0] as Dictionary)["sales"] = 6.0
+	get_node("RegionHUD").set("_cases_open", true)
 
 
 func _frames(n: int) -> void: # the server steps at the tick rate: give each intent time to land

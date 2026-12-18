@@ -46,8 +46,8 @@
     "description": "Закатывает кукурузу в консервы. Один завод тянет две фермы."
   },
   "bottling": {
-    "short": "Розлив",
-    "name": "Разливочный завод", "size": [2, 1], "workers": 5, "cost": 500, "upkeep_per_min": 25, "storage": 16,
+    "short": "Газировка",
+    "name": "Завод газировки", "size": [2, 1], "workers": 5, "cost": 500, "upkeep_per_min": 25, "storage": 16,
     "recipe": {"inputs": {"fruit": 3}, "outputs": {"soda": 3}, "cycle_sec": 10},
     "color": [0.4, 0.6, 0.85], "height": 1.5,
     "allowed_district_types": ["industrial", "port", "farmland"],
@@ -62,8 +62,8 @@
     "description": "Скручивает сигары из табака. Сигары курят только богачи в центре."
   },
   "grocery": {
-    "short": "Бакалея",
-    "name": "Бакалея", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 14, "storage": 20,
+    "short": "Продукты",
+    "name": "Продуктовый магазин", "size": [1, 1], "workers": 3, "cost": 300, "upkeep_per_min": 14, "storage": 20,
     "sells": ["canned"], "launder_base_per_min": 30,
     "color": [0.8, 0.5, 0.3], "height": 1.2,
     "allowed_district_types": ["residential", "slums", "center", "cityhall", "port", "industrial"],
@@ -79,7 +79,7 @@
   },
   "tobacconist": {
     "short": "Табачная",
-    "name": "Табачная лавка", "size": [1, 1], "unlock_tier": 2, "workers": 2, "cost": 450, "upkeep_per_min": 18, "storage": 16,
+    "name": "Табачный магазин", "size": [1, 1], "unlock_tier": 2, "workers": 2, "cost": 450, "upkeep_per_min": 18, "storage": 16,
     "sells": ["cigars"], "launder_base_per_min": 70,
     "color": [0.6, 0.4, 0.25], "height": 1.2,
     "allowed_district_types": ["residential", "center", "cityhall"],
@@ -87,15 +87,15 @@
   },
   "mash_vat": {
     "short": "Чан",
-    "name": "Бродильный чан", "layer": "basement", "buildable": false, "size": [1, 1],
+    "name": "Чан для браги", "layer": "basement", "buildable": false, "size": [1, 1],
     "workers": 2, "cost": 300, "upkeep_per_min": 8, "storage": 12, "heat_per_min": 1.5,
     "recipe": {"inputs": {"corn": 3}, "outputs": {"mash": 3}, "cycle_sec": 10},
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
     "description": "Ставит брагу из кукурузы. Первый шаг любого спиртного."
   },
   "still": {
-    "short": "Куб",
-    "name": "Самогонный куб", "layer": "basement", "buildable": false, "size": [1, 1],
+    "short": "Аппарат",
+    "name": "Самогонный аппарат", "layer": "basement", "buildable": false, "size": [1, 1],
     "workers": 2, "cost": 400, "upkeep_per_min": 10, "storage": 12, "heat_per_min": 6.0,
     "recipe": {"inputs": {"mash": 3}, "outputs": {"moonshine": 3}, "cycle_sec": 12},
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
@@ -110,29 +110,29 @@
     "description": "Настаивает самогон на фруктах. Ликёр — роскошь служащих и богачей."
   },
   "whiskey_still": {
-    "short": "Перегон",
-    "name": "Перегонный аппарат", "layer": "basement", "buildable": false, "size": [2, 1], "unlock_tier": 3,
+    "short": "Спирт",
+    "name": "Спиртовой цех", "layer": "basement", "buildable": false, "size": [2, 1], "unlock_tier": 3,
     "workers": 3, "cost": 900, "upkeep_per_min": 22, "storage": 12, "heat_per_min": 7.0,
     "recipe": {"inputs": {"mash": 4}, "outputs": {"raw_whiskey": 2}, "cycle_sec": 15},
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Двойная перегонка браги в молодой спирт для виски."
+    "description": "Двойная перегонка браги в спирт для виски."
   },
   "aging_cellar": {
     "short": "Бочки",
-    "name": "Бочковый погреб", "layer": "basement", "buildable": false, "size": [2, 2], "unlock_tier": 3,
+    "name": "Погреб с бочками", "layer": "basement", "buildable": false, "size": [2, 2], "unlock_tier": 3,
     "workers": 2, "cost": 800, "upkeep_per_min": 15, "storage": 20, "heat_per_min": 0.5,
     "recipe": {"inputs": {"raw_whiskey": 4}, "outputs": {"whiskey": 4}, "cycle_sec": 60},
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
     "description": "Виски зреет в дубовых бочках. Долго, тихо и очень дорого."
   },
   "speakeasy": {
-    "short": "Спикизи",
-    "name": "Спикизи", "layer": "basement", "buildable": false, "size": [1, 1],
+    "short": "Бар",
+    "name": "Подпольный бар", "layer": "basement", "buildable": false, "size": [1, 1],
     "front": ["grocery", "diner", "tobacconist"],
     "workers": 2, "cost": 500, "upkeep_per_min": 15, "storage": 16, "heat_per_sale": 0.6,
     "sells": ["moonshine", "liquor"],
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Подпольный бар. Вход — через вашу лавку сверху. Пьют вечером и ночью, платят грязными."
+    "description": "Бар под землёй. Вход — через ваш магазин наверху. Пьют вечером и ночью, платят грязными."
   },
   "jazz_club": {
     "short": "Джаз",
@@ -141,7 +141,7 @@
     "workers": 4, "cost": 1200, "upkeep_per_min": 30, "storage": 16, "heat_per_sale": 0.35,
     "sells": ["liquor", "whiskey"],
     "color": [0.6, 0.35, 0.7], "height": 0.0, "allowed_district_types": [],
-    "description": "Ночной клуб для богатых: ликёр и виски. Вход через закусочную или табачную лавку."
+    "description": "Ночной клуб для богатых: ликёр и виски. Вход через закусочную или табачный магазин."
   },
   "stash": {
     "short": "Тайник",

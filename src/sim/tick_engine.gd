@@ -192,7 +192,7 @@ static func _sales(state: WorldStateScript) -> void:
 						if illegal:
 							state.players[s.owner].dirty += price
 							state.add_stat(s.owner, "dirty", float(price))
-							d.heat[s.owner] = minf(100.0, d.heat[s.owner] + heat_per_sale)
+							Underworld.add_heat(d, s.owner, heat_per_sale, "sales")
 						else:
 							state.players[s.owner].money += price
 							state.add_stat(s.owner, "sales", float(price))
