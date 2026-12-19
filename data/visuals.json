@@ -1740,7 +1740,24 @@
       0.45
     ],
     "max_zoom": 700,
-    "camera_far": 2600
+    "camera_far": 2600,
+    "mountain": {
+      "_": "Mountains: a relief under KayKit cliff rocks on every grid-th tile. Rock height (m) = base + per_depth × (tiles from the foot - 1), up to max; tall spires from spire_depth on; caps above snow_from turn white.",
+      "base": 3.2,
+      "per_depth": 1.7,
+      "max": 12,
+      "spire_depth": 3,
+      "spire_chance": 0.3,
+      "relief": 0.8,
+      "foot_pines": 0.7,
+      "rock_tint": [
+        0.6,
+        0.55,
+        0.5
+      ],
+      "snow_from": 12,
+      "grid": 2
+    }
   },
   "_flora_models": "«Регионы» flora: KayKit Forest (CC0) meshes baked by tools/import_kaykit_flora.gd; height = metres the mesh is scaled to (instance scale on top). A kind without an entry keeps the procedural mesh of src/client/flora.gd.",
   "flora_models": {
@@ -1767,6 +1784,33 @@
     "grass": {
       "model": "res://assets/kaykit_forest/Grass_1_C_Color1.res",
       "height": 0.36
+    },
+    "mtn_wide_a": {
+      "model": "res://assets/kaykit_forest/Rock_1_K_Color1.res",
+      "height": 1
+    },
+    "mtn_wide_b": {
+      "model": "res://assets/kaykit_forest/Rock_1_M_Color1.res",
+      "height": 1
+    },
+    "mtn_tall_a": {
+      "model": "res://assets/kaykit_forest/Rock_1_O_Color1.res",
+      "height": 1
+    },
+    "mtn_tall_b": {
+      "model": "res://assets/kaykit_forest/Rock_1_Q_Color1.res",
+      "height": 1
+    },
+    "boulder": {
+      "model": "res://assets/kaykit_forest/Rock_3_K_Color1.res",
+      "height": 1
     }
+  },
+  "people": {
+    "_": "Figures built in Blender (tools/blender/build_models.py: officer, detective, inspector). Arms and legs are separate limb_* nodes so police_view.gd can walk them. scale multiplies the 0.85-tall model.",
+    "officer": "res://assets/period/v2/officer.tscn",
+    "detective": "res://assets/period/v2/detective.tscn",
+    "inspector": "res://assets/period/v2/inspector.tscn",
+    "scale": 1.35
   }
 }

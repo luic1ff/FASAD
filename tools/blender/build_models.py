@@ -323,8 +323,8 @@ def export(name):
             b.angle_limit = math.radians(40)
             b.harden_normals = False
     bpy.ops.object.convert(target="MESH") # applies solidify, bevel and friends
-    wheels = [p for p in bpy.context.selected_objects if p.name.startswith("wheel")]
-    for wl in wheels: # wheels stay separate objects so the game can spin them
+    wheels = [p for p in bpy.context.selected_objects if p.name.startswith(("wheel", "limb"))]
+    for wl in wheels: # wheels and limbs stay separate objects so the game can spin or swing them
         wl.select_set(False)
     body = [p for p in bpy.context.selected_objects]
     bpy.context.view_layer.objects.active = body[0]
@@ -1058,10 +1058,117 @@ def tractor():
     export("tractor")
 
 
+def tunnel_portal():
+    """Портал туннеля: a stone arch with a brick lining and a dark mouth, front (+Y) to the road outside."""
+    w, d, h = 1.0, 0.3, 0.75
+    box((w, d, h), (0, 0, 0), "stone")
+    box((w + 0.08, d + 0.04, 0.07), (0, 0, h), "stone#c7b590") # coping
+    box((0.5, 0.05, 0.42), (0, d / 2 - 0.02, 0.0), "flat#1c1a18") # the dark mouth
+    arch = cyl(0.25, 0.05, (0, 0, 0), "flat#1c1a18", 16)
+    arch.rotation_euler = (math.pi / 2, 0, 0)
+    arch.location = (0, d / 2 - 0.02, 0.42)
+    ring = cyl(0.3, 0.04, (0, 0, 0), "brick", 16)
+    ring.rotation_euler = (math.pi / 2, 0, 0)
+    ring.location = (0, d / 2 - 0.005, 0.42)
+    for sx in (-1, 1): # brick jambs and buttresses
+        box((0.06, 0.05, 0.42), (sx * 0.28, d / 2 + 0.005, 0.0), "brick")
+        box((0.14, 0.4, h * 0.8), (sx * (w / 2 - 0.02), 0.04, 0.0), "stone#c7b590")
+    box((0.18, 0.02, 0.08), (0, d / 2 + 0.03, 0.6), "cream") # name plate
+    lamp_post = cyl(0.015, 0.25, (0.4, d / 2 + 0.06, h - 0.25), "iron", 6)
+    box((0.05, 0.05, 0.06), (0.4, d / 2 + 0.06, h), "amber")
+    export("tunnel_portal")
+
+
+# ---------------------------------------------------------------- people
+# Chunky figures in the same style, 0.85 tall (the game's scale), facing Blender -Y (= Godot +Z, the way
+# the game walks them). Arms and legs stay separate objects named "limb_*", origin at the shoulder/hip,
+# so the game can swing them (src/client/police_view.gd).
+SKIN = "base#e0b48c"
+
+
+def limb(name, pivot, objs):
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        _parts.remove(o)
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    o = bpy.context.active_object
+    o.name = name
+    bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+    bpy.context.scene.cursor.location = pivot
+    bpy.ops.object.origin_set(type="ORIGIN_CURSOR")
+    bpy.context.scene.cursor.location = (0, 0, 0)
+    _parts.append(o)
+    return o
+
+
+def person(coat, trousers, hat, long_coat=False, extra=None):
+    hip = 0.3
+    for side, x in (("l", -0.055), ("r", 0.055)):
+        leg = box((0.075, 0.085, hip - 0.04), (x, 0, 0.04), trousers)
+        shoe = box((0.08, 0.12, 0.045), (x, -0.015, 0), "base#2a2420")
+        limb("limb_leg_" + side, (x, 0, hip), [leg, shoe])
+    torso_h = 0.3
+    if long_coat: # a coat down to the knees, wider at the hem
+        cyl(0.125, 0.2, (0, 0, 0.14), coat, 8, 0.11).scale = (1.0, 0.75, 1.0)
+    box((0.22, 0.15, torso_h), (0, 0, hip), coat)
+    box((0.225, 0.155, 0.035), (0, 0, hip + 0.02), "base#3a2c22") # belt
+    for i in range(3):
+        box((0.018, 0.01, 0.018), (0, -0.078, hip + 0.07 + i * 0.07), "brass")
+    box((0.075, 0.075, 0.035), (0, 0, hip + torso_h), SKIN) # neck
+    head = box((0.135, 0.13, 0.13), (0, 0, hip + torso_h + 0.03), SKIN)
+    top = hip + torso_h + 0.16
+    if hat == "cap": # a police cap with a peak and a badge
+        box((0.15, 0.15, 0.05), (0, 0, top - 0.01), "base#1f2a44")
+        box((0.13, 0.06, 0.012), (0, -0.09, top - 0.01), "base#151515")
+        box((0.03, 0.01, 0.026), (0, -0.078, top + 0.005), "brass")
+    elif hat == "fedora":
+        cyl(0.13, 0.014, (0, 0, top - 0.012), "base#4a3a2c", 12)
+        cyl(0.075, 0.075, (0, 0, top), "base#5a4636", 10, 0.068)
+        cyl(0.077, 0.018, (0, 0, top + 0.004), "base#2a2420", 10)
+    elif hat == "bowler":
+        cyl(0.11, 0.012, (0, 0, top - 0.01), "base#1e1e1e", 12)
+        sphere(0.075, (0, 0, top + 0.01), "base#1e1e1e", 10, half=True)
+    shoulder = hip + torso_h - 0.035
+    for side, x in (("l", -0.14), ("r", 0.14)):
+        arm = box((0.06, 0.07, 0.24), (x, 0, shoulder - 0.24), coat)
+        hand = box((0.05, 0.05, 0.05), (x, 0, shoulder - 0.29), SKIN)
+        objs = [arm, hand]
+        if extra is not None and side == "r":
+            objs += extra(x, shoulder)
+        limb("limb_arm_" + side, (x, 0, shoulder), objs)
+
+
+def officer():
+    """Городовой: navy coat with brass buttons, peaked cap, a baton at the belt."""
+    person("base#2b3a5c", "base#24304a", "cap")
+    box((0.02, 0.02, 0.14), (0.12, -0.03, 0.24), "base#3a2c22")
+    export("officer")
+
+
+def detective():
+    """Детектив: a long tan trench coat, fedora, a folded newspaper in his hand."""
+    def paper(x, shoulder):
+        return [box((0.1, 0.02, 0.07), (x, -0.05, shoulder - 0.3), "base#e8dfc8")]
+    person("base#b39566", "base#4a4540", "fedora", long_coat=True, extra=paper)
+    export("detective")
+
+
+def inspector():
+    """Инспектор: a brown suit, bowler hat, a clipboard."""
+    def board(x, shoulder):
+        return [box((0.09, 0.015, 0.12), (x, -0.05, shoulder - 0.32), "wood"),
+                box((0.075, 0.017, 0.09), (x, -0.052, shoulder - 0.32), "base#efe4cc")]
+    person("base#6b4f36", "base#4a3a2c", "bowler", extra=board)
+    export("inspector")
+
+
 MODELS = [house_0, house_1, house_2, house_3, town_hall, saloon, general_store, warehouse, barn, mine,
           brickworks, sawmill, bakery, factory, steel_mill, mini_hall, church, school, theatre, market,
           cement_works, glassworks, crates, barrels, lamp, fence, planter, sedan, taxi, police, delivery,
-          truck, tractor]
+          truck, tractor, tunnel_portal, officer, detective, inspector]
 
 
 clear()

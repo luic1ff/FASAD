@@ -991,7 +991,7 @@ func _refresh_district_labels() -> void:
 		if underworld:
 			var heat: int = roundi(float(d.get("my_heat", 0.0)))
 			var stage: int = int((d.get("my_case", {}) as Dictionary).get("stage", 0))
-			var stages: Array[String] = ["", "слухи", "ПРОВЕРКА", "ОБЫСК"]
+			var stages: Array[String] = ["", "слухи", "ПРОВЕРКА", "ОРДЕР", "слежка"]
 			lines.append("жар %d%s" % [heat, (" · " + stages[stage]) if stage > 0 else ""])
 			_district_labels[i].modulate = Color(1.0, 0.45 + 0.5 * (1.0 - clampf(float(heat) / 80.0, 0.0, 1.0)), 0.4, 0.85) if heat > 0 else Color(1, 1, 1, 0.4)
 			_district_labels[i].text = "\n".join(lines)
@@ -1885,7 +1885,7 @@ func _refresh_police() -> void:
 		var c: Dictionary = c_var
 		var target: int = int(c.get("target", -1))
 		var stage: int = int(c.get("stage", 0))
-		if stage < 2 or not _buildings_by_id.has(target):
+		if stage < 2 or stage == 4 or not _buildings_by_id.has(target): # 4: a detective, no squad car
 			continue
 		# Several districts can investigate the same address.
 		var current: Dictionary = wanted.get(target, {})

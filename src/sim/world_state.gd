@@ -13,7 +13,8 @@ const STAT_WINDOW_SEC: int = 60
 const CASE_NONE: int = 0
 const CASE_RUMORS: int = 1
 const CASE_CHECK: int = 2
-const CASE_SEARCH: int = 3
+const CASE_SEARCH: int = 3 # the warrant: the judge signs, then the raid
+const CASE_WATCH: int = 4 # a detective tails one of your street buildings and writes down what he sees
 
 
 class PlayerState:
@@ -156,6 +157,9 @@ class DistrictState:
 	var case_timer: PackedInt32Array = PackedInt32Array() # seconds left for a check or a search
 	var case_target: PackedInt32Array = PackedInt32Array() # building id the inspector / warrant is about
 	var heat_src: Array[Dictionary] = [] # player -> {source: heat added, decaying}: where the heat comes from
+	var evidence: PackedFloat32Array = PackedFloat32Array() # player -> 0..100: what the case can prove
+	var case_file: Array[Dictionary] = [] # player -> {room building id: true}: rooms the police can point at
+	var case_lawyer: PackedInt32Array = PackedInt32Array() # player -> lawyer delays used on this warrant
 
 	func satisfaction(good: String) -> float:
 		var d: float = float(demand_acc.get(good, 0.0))
@@ -266,8 +270,11 @@ func initialize(game_mode: String = GameDataScript.MODE_CITY, world_seed: int = 
 		d.case_timer.resize(players.size())
 		d.case_target.resize(players.size())
 		d.case_target.fill(-1)
+		d.evidence.resize(players.size())
+		d.case_lawyer.resize(players.size())
 		for _p in range(players.size()):
 			d.heat_src.append({})
+			d.case_file.append({})
 		districts.append(d)
 	return true
 

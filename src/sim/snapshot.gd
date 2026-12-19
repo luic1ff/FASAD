@@ -77,13 +77,15 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			var re: Dictionary = {"index": d.index}
 			if viewer >= 0 and viewer < d.heat.size():
 				re["my_heat"] = snappedf(d.heat[viewer], 0.1)
-				re["my_case"] = {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer]}
+				re["my_case"] = _case(state, d, viewer)
 				var src: Dictionary = {}
 				for k in (d.heat_src[viewer] as Dictionary).keys():
 					src[k] = snappedf(float(d.heat_src[viewer][k]), 0.1)
 				re["my_heat_src"] = src
 				if d.case_stage[viewer] != WorldStateScript.CASE_NONE or d.heat[viewer] >= 1.0:
-					cases.append({"district": d.index, "name": d.name, "stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer], "heat": snappedf(d.heat[viewer], 0.1), "src": src})
+					var row: Dictionary = _case(state, d, viewer)
+					row.merge({"district": d.index, "name": d.name, "heat": snappedf(d.heat[viewer], 0.1), "src": src})
+					cases.append(row)
 			districts.append(re)
 			continue
 		var demand: Dictionary = {}
@@ -109,9 +111,11 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			de["my_jobs"] = d.jobs[viewer]
 			de["mine"] = d.controller == viewer
 			de["my_heat"] = snappedf(d.heat[viewer], 0.1)
-			de["my_case"] = {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer]}
+			de["my_case"] = _case(state, d, viewer)
 			if d.case_stage[viewer] != WorldStateScript.CASE_NONE:
-				cases.append({"district": d.index, "stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer], "heat": snappedf(d.heat[viewer], 0.1)})
+				var crow: Dictionary = _case(state, d, viewer)
+				crow.merge({"district": d.index, "heat": snappedf(d.heat[viewer], 0.1)})
+				cases.append(crow)
 		districts.append(de)
 	snap["districts"] = districts
 	if viewer >= 0 and viewer < players.size():
@@ -221,3 +225,15 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	e["trade_min"] = roundi(state.stat_last_minute(p.player_id, "trade"))
 	e["imports_min"] = roundi(state.stat_last_minute(p.player_id, "imports"))
 	e["goal"] = RegionsTrade.goal_progress(state, p.player_id)
+
+
+# The viewer's own case in one district: stage, seconds left, the building it is about, evidence 0..100,
+# the rooms on file (ids of the viewer's own rooms) and lawyer delays used. Never anyone else's.
+static func _case(state: WorldStateScript, d: WorldStateScript.DistrictState, viewer: int) -> Dictionary:
+	var file: Array = []
+	for id in (d.case_file[viewer] as Dictionary).keys():
+		var b: WorldStateScript.BuildingState = state.building(int(id))
+		if b != null and b.owner == viewer:
+			file.append(int(id))
+	return {"stage": d.case_stage[viewer], "timer": d.case_timer[viewer], "target": d.case_target[viewer],
+		"evidence": snappedf(d.evidence[viewer], 0.1), "file": file, "lawyer": d.case_lawyer[viewer]}

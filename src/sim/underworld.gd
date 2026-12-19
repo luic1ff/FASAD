@@ -1,6 +1,6 @@
 extends RefCounted
 # The underworld, once per second: laundering through legal shops, heat from basements and
-# contraband trucks, and the police case it drives (rumours -> check -> search -> raid).
+# contraband trucks, and the police case it drives (rumours -> watch -> check -> warrant -> raid).
 # Pure logic on WorldState, no scene tree.
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
@@ -175,6 +175,11 @@ static func _tunnels(state: WorldStateScript) -> void:
 
 # ---------------------------------------------------------------- the police case
 
+
+# The case, per player per district (DESIGN: police): rumours while the heat is up, then a detective
+# tails one of your street buildings and writes down what he sees (evidence, rooms on file), an
+# inspector checks a door once he has enough, and at warrant_evidence a judge signs a warrant. The raid
+# takes only the rooms on file. Every step gives the player a way out: go quiet, burn a room, pay.
 static func _cases(state: WorldStateScript) -> void:
 	var data: GameDataScript = state.data
 	for d in state.districts:
@@ -184,44 +189,123 @@ static func _cases(state: WorldStateScript) -> void:
 			var heat: float = d.heat[p]
 			match d.case_stage[p]:
 				WorldStateScript.CASE_NONE:
+					_cool_evidence(state, d, p)
 					if heat >= data.bal_f("case_rumor_heat"):
 						d.case_stage[p] = WorldStateScript.CASE_RUMORS
 						state.push_event(p, "case_rumors", {"district": d.name})
 				WorldStateScript.CASE_RUMORS:
+					_cool_evidence(state, d, p)
 					if heat < data.bal_f("case_drop_heat"):
 						d.case_stage[p] = WorldStateScript.CASE_NONE
+						(d.case_file[p] as Dictionary).clear()
 						state.push_event(p, "case_dropped", {"district": d.name})
 					elif heat >= data.bal_f("case_check_heat"):
-						var target: int = pick_target(state, d, p)
-						if target >= 0:
-							_set_case(state, d, p, WorldStateScript.CASE_CHECK, data.bal_i("case_check_sec"), target)
+						_start_watch(state, d, p)
+				WorldStateScript.CASE_WATCH:
+					d.case_timer[p] -= 1
+					var watched: WorldStateScript.BuildingState = state.building(d.case_target[p])
+					if watched != null:
+						_watch(state, d, p, watched)
+					if watched != null and d.evidence[p] >= data.bal_f("case_check_evidence"):
+						_set_case(state, d, p, WorldStateScript.CASE_CHECK, data.bal_i("case_check_sec"), watched.id)
+					elif watched == null or d.case_timer[p] <= 0:
+						if heat < data.bal_f("case_drop_heat"):
+							_set_case(state, d, p, WorldStateScript.CASE_RUMORS, 0, -1)
+							state.push_event(p, "case_watch_over", {"district": d.name})
+						else:
+							_start_watch(state, d, p)
 				WorldStateScript.CASE_CHECK:
 					d.case_timer[p] -= 1
 					var checked: WorldStateScript.BuildingState = state.building(d.case_target[p])
-					if heat >= data.bal_f("case_warrant_heat") and checked != null: # too hot to wait for the paperwork
-						if not evidence(state, p, checked, data.bal_i("search_radius"), true).is_empty():
-							_set_case(state, d, p, WorldStateScript.CASE_SEARCH, data.bal_i("case_search_sec"), checked.id)
-							continue
 					if checked == null or d.case_timer[p] <= 0:
-						if checked != null and not evidence(state, p, checked, data.bal_i("check_radius"), false).is_empty():
-							_set_case(state, d, p, WorldStateScript.CASE_SEARCH, data.bal_i("case_search_sec"), checked.id)
-						else:
+						var found: Array[WorldStateScript.BuildingState] = [] as Array[WorldStateScript.BuildingState]
+						if checked != null:
+							found = evidence(state, p, checked, data.bal_i("check_radius"), false)
+						if found.is_empty():
+							d.evidence[p] = maxf(0.0, d.evidence[p] - data.bal_f("check_clean_evidence"))
 							d.heat[p] = maxf(0.0, d.heat[p] - data.bal_f("check_clean_heat"))
 							_set_case(state, d, p, WorldStateScript.CASE_RUMORS, 0, -1)
 							state.push_event(p, "case_check_clean", {"district": d.name})
+						else:
+							for room in found:
+								(d.case_file[p] as Dictionary)[room.id] = true
+							d.evidence[p] = minf(100.0, d.evidence[p] + data.bal_f("check_found_evidence"))
+							if d.evidence[p] >= data.bal_f("case_warrant_evidence"):
+								d.case_lawyer[p] = 0
+								_set_case(state, d, p, WorldStateScript.CASE_SEARCH, data.bal_i("case_search_sec"), checked.id)
+							else:
+								state.push_event(p, "case_check_found", {"district": d.name, "rooms": found.size()})
+								_start_watch(state, d, p)
 				WorldStateScript.CASE_SEARCH:
 					d.case_timer[p] -= 1
-					var searched: WorldStateScript.BuildingState = state.building(d.case_target[p])
-					if searched == null or d.case_timer[p] <= 0:
-						var found: Array[WorldStateScript.BuildingState] = [] as Array[WorldStateScript.BuildingState]
-						if searched != null:
-							found = evidence(state, p, searched, data.bal_i("search_radius"), true)
-						if found.is_empty():
+					var address: WorldStateScript.BuildingState = state.building(d.case_target[p])
+					if address == null or d.case_timer[p] <= 0:
+						var on_file: Array[WorldStateScript.BuildingState] = file_rooms(state, d, p)
+						if on_file.is_empty() or address == null:
+							d.evidence[p] *= data.bal_f("search_clean_keep")
 							d.heat[p] = maxf(0.0, d.heat[p] - data.bal_f("search_clean_heat"))
+							(d.case_file[p] as Dictionary).clear()
 							_set_case(state, d, p, WorldStateScript.CASE_RUMORS, 0, -1)
 							state.push_event(p, "case_search_clean", {"district": d.name})
 						else:
-							_raid(state, d, p, searched, found)
+							_raid(state, d, p, address, on_file)
+
+
+# Evidence fades while nobody works the case.
+static func _cool_evidence(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int) -> void:
+	d.evidence[p] = maxf(0.0, d.evidence[p] - state.data.bal_f("evidence_decay_per_min") / 60.0)
+
+
+static func _start_watch(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int) -> void:
+	var target: int = pick_target(state, d, p)
+	if target < 0:
+		_set_case(state, d, p, WorldStateScript.CASE_RUMORS, 0, -1)
+		return
+	_set_case(state, d, p, WorldStateScript.CASE_WATCH, state.data.bal_i("case_watch_sec"), target)
+
+
+# One second of a detective outside `watched`: every running room of yours within watch_radius and
+# every truck of booze driving past go into his notebook. Fewer eyes at night; a working legal business
+# at the address (the façade) makes him doubt what he sees.
+static func _watch(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int, watched: WorldStateScript.BuildingState) -> void:
+	var data: GameDataScript = state.data
+	var radius: int = data.bal_i("watch_radius")
+	var area: Rect2i = Rect2i(watched.tile, watched.size)
+	var gain: float = 0.0
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != p or not b.under or b.paused or not b.running or data.is_storage(b.type_id):
+			continue
+		if rect_gap(area, Rect2i(b.tile, b.size)) <= radius:
+			gain += data.bal_f("watch_room_per_min")
+			(d.case_file[p] as Dictionary)[b.id] = true
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		if t.owner == p and t.cargo > 0 and data.is_illegal(t.good) and rect_gap(area, Rect2i(t.tile, Vector2i.ONE)) <= radius:
+			gain += data.bal_f("watch_truck_per_min")
+	if gain <= 0.0:
+		return
+	if has_facade(watched):
+		gain *= data.bal_f("facade_evidence_mult")
+	d.evidence[p] = minf(100.0, d.evidence[p] + gain / 60.0 * heat_phase_factor(state) * d.police)
+
+
+# A legal business that works and earns: the cover the game is named after.
+static func has_facade(b: WorldStateScript.BuildingState) -> bool:
+	return not b.under and not b.paused and b.revenue_rate >= 1.0
+
+
+# Rooms on file that still exist (burnt ones drop out).
+static func file_rooms(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int) -> Array[WorldStateScript.BuildingState]:
+	var out: Array[WorldStateScript.BuildingState] = []
+	var file: Dictionary = d.case_file[p]
+	for id in file.keys():
+		var b: WorldStateScript.BuildingState = state.building(int(id))
+		if b == null or b.owner != p:
+			file.erase(id)
+		else:
+			out.append(b)
+	return out
 
 
 static func _set_case(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int, stage: int, timer: int, target: int) -> void:
@@ -232,7 +316,9 @@ static func _set_case(state: WorldStateScript, d: WorldStateScript.DistrictState
 	if b == null:
 		return
 	var params: Dictionary = {"district": d.name, "building": b.type_id, "x": b.tile.x, "y": b.tile.y, "sec": timer}
-	if stage == WorldStateScript.CASE_CHECK:
+	if stage == WorldStateScript.CASE_WATCH:
+		state.push_event(p, "case_watch", params)
+	elif stage == WorldStateScript.CASE_CHECK:
 		state.push_event(p, "case_check", params)
 	elif stage == WorldStateScript.CASE_SEARCH:
 		state.push_event(p, "case_search", params)
@@ -262,16 +348,20 @@ static func evidence(state: WorldStateScript, p: int, address: WorldStateScript.
 
 
 # The police knock where it smells: the street building of yours (any district: they follow the trail)
-# closest to your hottest underground room in this district; with no rooms here, any of your buildings here.
+# closest to your smelliest underground room in this district that is not on file yet; with no rooms
+# here, any of your buildings here.
 static func pick_target(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int) -> int:
 	var source: WorldStateScript.BuildingState = null
 	var source_heat: float = -1.0
+	var file: Dictionary = d.case_file[p] if p < d.case_file.size() else {}
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
 		if b.owner != p or not b.under or b.district != d.index:
 			continue
 		var def: Dictionary = state.data.building_def(b.type_id)
 		var smell: float = float(def.get("heat_per_min", 0.0)) + float(def.get("heat_per_sale", 0.0)) * 10.0 + 0.1
+		if file.has(b.id):
+			smell *= 0.25 # they already know that one: look for the next
 		if smell > source_heat:
 			source_heat = smell
 			source = b
@@ -294,25 +384,32 @@ static func pick_target(state: WorldStateScript, d: WorldStateScript.DistrictSta
 	return best
 
 
+# The warrant ran out: every room on file goes, the tunnels around them cave in, the address is sealed.
 static func _raid(state: WorldStateScript, d: WorldStateScript.DistrictState, p: int, address: WorldStateScript.BuildingState, found: Array[WorldStateScript.BuildingState]) -> void:
 	var data: GameDataScript = state.data
 	var player: WorldStateScript.PlayerState = state.players[p]
 	var goods: int = 0
 	var rooms: int = found.size()
+	var cave: int = data.bal_i("raid_collapse_radius")
+	var spots: Array[Rect2i] = []
 	for room in found:
 		for g in room.stock.keys():
 			goods += room.stock_of(str(g))
+		spots.append(Rect2i(room.tile, room.size))
 		state.remove_building(room.id)
-	var cave: int = data.bal_i("raid_collapse_radius")
-	for y in range(address.tile.y - cave, address.tile.y + address.size.y + cave):
-		for x in range(address.tile.x - cave, address.tile.x + address.size.x + cave):
-			state.collapse(Vector2i(x, y))
+	for r in spots:
+		for y in range(r.position.y - cave, r.end.y + cave):
+			for x in range(r.position.x - cave, r.end.x + cave):
+				if not state.under_to_building.has(Vector2i(x, y)): # rooms not on file stand; the tunnels to them fall in
+					state.collapse(Vector2i(x, y))
 	address.sealed_until = state.tick_number + data.seconds_to_ticks(data.bal_f("raid_seal_sec"))
 	var seized: int = floori(float(player.dirty) * data.bal_f("raid_dirty_seize"))
 	player.dirty -= seized
 	var fine: int = data.bal_i("raid_fine")
 	player.money -= fine
 	d.heat[p] = data.bal_f("raid_heat_after")
+	d.evidence[p] = 0.0
+	(d.case_file[p] as Dictionary).clear()
 	_set_case(state, d, p, WorldStateScript.CASE_NONE, 0, -1)
 	state.push_event(p, "raid", {"district": d.name, "building": address.type_id, "rooms": rooms, "seized": seized, "fine": fine, "goods": goods, "sec": data.bal_i("raid_seal_sec")})
 	for other in state.players:
@@ -320,7 +417,8 @@ static func _raid(state: WorldStateScript, d: WorldStateScript.DistrictState, p:
 			state.push_event(other.player_id, "raid_news", {"district": d.name})
 
 
-# Pay the inspector (during a check) or the judge (during a search) with dirty money.
+# Pay the inspector (during a check) or the judge (during a warrant) with dirty money. A judge will not
+# touch a case that is too loud (evidence above bribe_judge_max_evidence).
 static func bribe(state: WorldStateScript, pid: int, district: int) -> Dictionary:
 	if district < 0 or district >= state.districts.size():
 		return {"ok": false, "reason": "нет такого района"}
@@ -328,13 +426,18 @@ static func bribe(state: WorldStateScript, pid: int, district: int) -> Dictionar
 	var d: WorldStateScript.DistrictState = state.districts[district]
 	var cost: int = 0
 	var cool: float = 0.0
+	var forget: float = 0.0
 	match d.case_stage[pid]:
 		WorldStateScript.CASE_CHECK:
 			cost = data.bal_i("bribe_inspector")
 			cool = data.bal_f("bribe_inspector_heat")
+			forget = data.bal_f("bribe_inspector_evidence")
 		WorldStateScript.CASE_SEARCH:
+			if d.evidence[pid] > data.bal_f("bribe_judge_max_evidence"):
+				return {"ok": false, "reason": "дело слишком громкое — судья не возьмёт"}
 			cost = data.bal_i("bribe_judge")
 			cool = data.bal_f("bribe_judge_heat")
+			forget = data.bal_f("bribe_judge_evidence")
 		_:
 			return {"ok": false, "reason": "здесь некому давать взятку"}
 	var p: WorldStateScript.PlayerState = state.players[pid]
@@ -342,6 +445,64 @@ static func bribe(state: WorldStateScript, pid: int, district: int) -> Dictionar
 		return {"ok": false, "reason": "не хватает грязных денег"}
 	p.dirty -= cost
 	d.heat[pid] = maxf(0.0, d.heat[pid] - cool)
+	d.evidence[pid] = maxf(0.0, d.evidence[pid] - forget)
 	_set_case(state, d, pid, WorldStateScript.CASE_RUMORS, 0, -1)
 	state.push_event(pid, "bribed", {"district": d.name, "cost": cost})
 	return {"ok": true, "cost": cost}
+
+
+# A lawyer (clean money) drags the warrant out by lawyer_sec, at most lawyer_max times per warrant:
+# time to burn rooms, move stock or find the cash for the judge.
+static func lawyer(state: WorldStateScript, pid: int, district: int) -> Dictionary:
+	if district < 0 or district >= state.districts.size():
+		return {"ok": false, "reason": "нет такого района"}
+	var data: GameDataScript = state.data
+	var d: WorldStateScript.DistrictState = state.districts[district]
+	if d.case_stage[pid] != WorldStateScript.CASE_SEARCH:
+		return {"ok": false, "reason": "адвокат нужен, когда подписывают ордер"}
+	if d.case_lawyer[pid] >= data.bal_i("lawyer_max"):
+		return {"ok": false, "reason": "адвокат больше ничего не выиграет"}
+	var cost: int = data.bal_i("lawyer_cost")
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	if p.money < cost:
+		return {"ok": false, "reason": "не хватает чистых денег"}
+	p.money -= cost
+	d.case_lawyer[pid] += 1
+	d.case_timer[pid] += data.bal_i("lawyer_sec")
+	state.push_event(pid, "lawyer", {"district": d.name, "cost": cost, "sec": data.bal_i("lawyer_sec")})
+	return {"ok": true, "cost": cost}
+
+
+# Hand the police a fall guy: the loudest room on file is given up with its manager, a fine is paid in
+# clean money, and the case is closed. The rest of the network stays.
+static func scapegoat(state: WorldStateScript, pid: int, district: int) -> Dictionary:
+	if district < 0 or district >= state.districts.size():
+		return {"ok": false, "reason": "нет такого района"}
+	var data: GameDataScript = state.data
+	var d: WorldStateScript.DistrictState = state.districts[district]
+	if d.case_stage[pid] != WorldStateScript.CASE_CHECK and d.case_stage[pid] != WorldStateScript.CASE_SEARCH:
+		return {"ok": false, "reason": "сдавать некого: дела ещё нет"}
+	var rooms: Array[WorldStateScript.BuildingState] = file_rooms(state, d, pid)
+	if rooms.is_empty():
+		return {"ok": false, "reason": "у копов в папке нет ни одного вашего подвала"}
+	var fine: int = data.bal_i("scapegoat_fine")
+	var p: WorldStateScript.PlayerState = state.players[pid]
+	if p.money < fine:
+		return {"ok": false, "reason": "не хватает чистых денег на штраф"}
+	var loudest: WorldStateScript.BuildingState = rooms[0]
+	var loud: float = -1.0
+	for r in rooms:
+		var def: Dictionary = data.building_def(r.type_id)
+		var smell: float = float(def.get("heat_per_min", 0.0)) + float(def.get("heat_per_sale", 0.0)) * 10.0
+		if smell > loud:
+			loud = smell
+			loudest = r
+	var room_type: String = loudest.type_id
+	state.remove_building(loudest.id)
+	p.money -= fine
+	d.evidence[pid] *= data.bal_f("scapegoat_keep")
+	d.heat[pid] = minf(d.heat[pid], data.bal_f("raid_heat_after"))
+	(d.case_file[pid] as Dictionary).clear()
+	_set_case(state, d, pid, WorldStateScript.CASE_RUMORS, 0, -1)
+	state.push_event(pid, "scapegoat", {"district": d.name, "building": room_type, "fine": fine})
+	return {"ok": true, "fine": fine}

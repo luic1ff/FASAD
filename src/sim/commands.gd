@@ -29,6 +29,10 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 			return _cmd_set_launder(state, pid, cmd)
 		"bribe":
 			return Underworld.bribe(state, pid, _int_arg(cmd, "district", -1))
+		"lawyer":
+			return Underworld.lawyer(state, pid, _int_arg(cmd, "district", -1))
+		"scapegoat":
+			return Underworld.scapegoat(state, pid, _int_arg(cmd, "district", -1))
 		"buy_truck":
 			return _cmd_buy_truck(state, pid)
 		"found_town":
@@ -199,10 +203,22 @@ static func _cmd_build_road(state: WorldStateScript, pid: int, cmd: Dictionary) 
 		return _no("за раз не больше %d клеток дороги" % state.data.reg_i("road_max_per_command"))
 	var laid: int = 0
 	var last_reason: String = "нечего строить"
+	# Tunnels take bricks from the storehouses of the region the road starts in: all of them up front.
+	var region: int = state.map.district_at(a)
+	var bricks: int = 0
+	for t0 in path:
+		if not state.map.is_road(t0):
+			bricks += Regions.road_tile_bricks(state.data, state.map, t0)
+	var why_bricks: String = ""
+	if bricks > 0: # short of bricks: the road runs up to the mountain and stops there
+		why_bricks = Regions.materials_reason(state, pid, region, {"brick": bricks})
+	var bricks_used: int = 0
 	for t in path:
 		if state.map.is_road(t):
 			continue
 		var reason: String = Regions.road_tile_reason(state.map, t)
+		if reason == "" and why_bricks != "" and state.map.is_mountain(t):
+			reason = "туннель через горы: " + why_bricks
 		if reason == "" and state.tile_to_building.has(t):
 			reason = "на пути здание"
 		if reason != "":
@@ -215,7 +231,10 @@ static func _cmd_build_road(state: WorldStateScript, pid: int, cmd: Dictionary) 
 		state.players[pid].money -= cost
 		state.add_stat(pid, "construction", float(cost))
 		state.map.set_road(t, pid)
+		bricks_used += Regions.road_tile_bricks(state.data, state.map, t)
 		laid += 1
+	if bricks_used > 0:
+		Regions.take(state, pid, region, {"brick": bricks_used})
 	if laid == 0:
 		return _no(last_reason)
 	Regions.refresh_access(state)

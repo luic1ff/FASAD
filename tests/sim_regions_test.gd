@@ -180,7 +180,7 @@ func _initialize() -> void:
 	for k in range(_state.map.district_count()):
 		min_size = mini(min_size, _state.map.district_sizes[k])
 		max_size = maxi(max_size, _state.map.district_sizes[k])
-	# Mountains: ore (iron, coal, limestone) lies only at their foot; no roads over them.
+	# Mountains: ore (iron, coal, limestone) lies only at their foot; roads cross them only as brick tunnels.
 	var mountains: int = 0
 	var far_ore: int = 0
 	for i2 in range(_state.map.width * _state.map.height):
@@ -234,13 +234,27 @@ func _initialize() -> void:
 		return
 	for sx in [-12, -8, -4, 5, 9, 13]:
 		_cmd(0, "build_road", {"x": home.x + int(sx), "y": hy - 7, "x2": home.x + int(sx), "y2": hy + 7})
+	# Tunnels: a road over a mountain takes bricks from the storehouses of the region it starts in.
+	var tunnel_tile: Vector2i = Vector2i(-1, -1)
 	for i3 in range(_state.map.width * _state.map.height):
 		var mt: Vector2i = Vector2i(i3 % _state.map.width, i3 / _state.map.width)
-		if _state.map.is_mountain(mt):
-			if bool(_cmd(0, "build_road", {"x": mt.x, "y": mt.y, "x2": mt.x, "y2": mt.y}).get("ok", false)):
-				_fail("a road was laid over a mountain")
-				return
+		if _state.map.is_mountain(mt) and _state.map.district_at(mt) == hall.district:
+			tunnel_tile = mt
 			break
+	if tunnel_tile.x >= 0:
+		var no_bricks: Dictionary = _cmd(0, "build_road", {"x": tunnel_tile.x, "y": tunnel_tile.y, "x2": tunnel_tile.x, "y2": tunnel_tile.y})
+		if bool(no_bricks.get("ok", false)) or not str(no_bricks.get("reason", "")).contains("туннель"):
+			_fail("a tunnel was laid without bricks: %s" % no_bricks)
+			return
+		hall.stock["brick"] = 20
+		if not _ok(0, "build_road", {"x": tunnel_tile.x, "y": tunnel_tile.y, "x2": tunnel_tile.x, "y2": tunnel_tile.y}):
+			return
+		if hall.stock_of("brick") != 20 - _state.data.reg_i("tunnel_bricks"):
+			_fail("the tunnel should take %d bricks, %d left" % [_state.data.reg_i("tunnel_bricks"), hall.stock_of("brick")])
+			return
+		_state.map.set_road(tunnel_tile, -1)
+		Regions.refresh_access(_state)
+		hall.stock.erase("brick")
 	if hall.access.x < 0:
 		_fail("town hall should touch the new road")
 		return

@@ -31,6 +31,8 @@ const INTENT_SCHEMA: Dictionary = {
 	"burn_under": {"x": TYPE_INT, "y": TYPE_INT},
 	"set_launder": {"x": TYPE_INT, "y": TYPE_INT, "level": TYPE_INT},
 	"bribe": {"district": TYPE_INT},
+	"lawyer": {"district": TYPE_INT},
+	"scapegoat": {"district": TYPE_INT},
 	"found_town": {"x": TYPE_INT, "y": TYPE_INT},
 	"build_road": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT},
 	"demolish_road": {"x": TYPE_INT, "y": TYPE_INT},

@@ -21,7 +21,11 @@ const REQUIRED_BALANCE_KEYS: Array[String] = [
 	"satisfaction_window_sec", "sales_burst_cap", "no_customers_sec", "max_events",
 	"launder_fee", "launder_sales_share", "launder_over_factor", "heat_launder_over_per_dollar",
 	"heat_truck_per_min", "heat_decay_per_min", "heat_decay_ratio_per_min",
-	"case_rumor_heat", "case_drop_heat", "case_check_heat", "case_warrant_heat", "case_check_sec",
+	"case_rumor_heat", "case_drop_heat", "case_check_heat", "case_check_sec", "case_watch_sec", "watch_radius",
+	"watch_room_per_min", "watch_truck_per_min", "facade_evidence_mult", "case_check_evidence", "check_found_evidence",
+	"check_clean_evidence", "case_warrant_evidence", "evidence_decay_per_min", "search_clean_keep",
+	"bribe_inspector_evidence", "bribe_judge_evidence", "bribe_judge_max_evidence", "lawyer_cost", "lawyer_sec",
+	"lawyer_max", "scapegoat_fine", "scapegoat_keep",
 	"case_search_sec", "check_clean_heat", "search_clean_heat", "bribe_inspector", "bribe_inspector_heat",
 	"bribe_judge", "bribe_judge_heat", "raid_seal_sec", "raid_dirty_seize", "raid_fine", "raid_heat_after",
 	"dig_cost_per_tile", "dig_max_per_command", "tunnel_carry_per_sec", "check_radius", "search_radius", "raid_collapse_radius",
@@ -212,7 +216,7 @@ func _validate() -> bool:
 
 
 func _validate_regions() -> bool:
-	for key in ["start_money", "start_trucks", "road_cost", "bridge_cost", "road_max_per_command", "workforce_per_resident",
+	for key in ["start_money", "start_trucks", "road_cost", "bridge_cost", "tunnel_cost", "tunnel_bricks", "road_max_per_command", "workforce_per_resident",
 			"min_fill", "residents_per_sec", "tax_floor", "riot_below", "riot_grace_sec", "satisfaction_window_sec", "upgrade_satisfaction", "upgrade_fill"]:
 		if not _is_number(regions.get(key, null)) or float(regions[key]) < 0.0:
 			return _fail("regions.json needs non-negative '%s'" % key)

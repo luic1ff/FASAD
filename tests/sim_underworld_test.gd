@@ -1,6 +1,7 @@
 extends SceneTree
 # Stage 2: digging tunnels, underground rooms, tunnel flow and hatches, dirty money, laundering,
-# heat and the police case (rumours -> check -> search -> raid), bribes, and no leaks to a rival.
+# heat and the police case (rumours -> watch -> check -> warrant -> raid of rooms on file), bribes,
+# a lawyer, a scapegoat, and no leaks to a rival.
 
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const Commands = preload("res://src/sim/commands.gd")
@@ -190,7 +191,7 @@ func _initialize() -> void:
 	_cmd(state, 0, "set_launder", {"x": shop.tile.x, "y": shop.tile.y, "level": 0})
 	bar.paused = false
 
-	# The case: rumours, then an inspector at the street building nearest the still (the farm).
+	# The case: rumours, then a detective outside the street building nearest the still (the farm).
 	var d: WorldStateScript.DistrictState = state.districts[still.district]
 	d.heat[0] = 40.0
 	Underworld.update(state)
@@ -199,29 +200,55 @@ func _initialize() -> void:
 		return
 	d.heat[0] = 70.0
 	Underworld.update(state)
-	if d.case_stage[0] != WorldStateScript.CASE_CHECK or d.case_target[0] != farm.id:
-		_fail("no check on the farm: stage %d target %d" % [d.case_stage[0], d.case_target[0]])
+	if d.case_stage[0] != WorldStateScript.CASE_WATCH or d.case_target[0] != farm.id or not _has_event(state, 0, "case_watch"):
+		_fail("no detective at the farm: stage %d target %d" % [d.case_stage[0], d.case_target[0]])
 		return
-	# Everything shut down for the visit: the inspector finds nothing.
-	for _i in range(state.data.bal_i("case_check_sec")):
+	# Everything shut down while he watches: nothing goes in his notebook.
+	for _i in range(state.data.bal_i("case_watch_sec") + 2):
 		d.heat[0] = 70.0
 		Underworld.update(state)
-	if d.case_stage[0] != WorldStateScript.CASE_RUMORS or not _has_event(state, 0, "case_check_clean"):
-		var ev: Array = []
-		for eb in Underworld.evidence(state, 0, farm, state.data.bal_i("check_radius"), false):
-			ev.append("%s@%s paused=%s" % [eb.type_id, str(eb.tile), str(eb.paused)])
-		_fail("paused rooms were found: stage %d %s farm %s shop %s" % [d.case_stage[0], str(ev), str(farm.tile), str(shop.tile)])
+	if d.evidence[0] > 0.0 or not (d.case_file[0] as Dictionary).is_empty() or d.case_stage[0] != WorldStateScript.CASE_WATCH:
+		_fail("quiet rooms gave evidence %.1f, file %s, stage %d" % [d.evidence[0], str(d.case_file[0]), d.case_stage[0]])
 		return
-	# A working still is found: warrant, then the judge can be bought with dirty money only.
+	# A working still: evidence piles up, the still goes on file, an inspector comes, then a warrant.
 	still.paused = false
-	d.heat[0] = 70.0
-	Underworld.update(state)
-	for _i in range(state.data.bal_i("case_check_sec")):
+	still.running = true
+	var seen_check: bool = false
+	for _i in range(3000):
 		d.heat[0] = 70.0
+		still.running = true
 		Underworld.update(state)
-	if d.case_stage[0] != WorldStateScript.CASE_SEARCH or d.case_target[0] != farm.id or not _has_event(state, 0, "case_search"):
-		_fail("working still not found: stage %d" % d.case_stage[0])
+		seen_check = seen_check or d.case_stage[0] == WorldStateScript.CASE_CHECK
+		if d.case_stage[0] == WorldStateScript.CASE_SEARCH:
+			break
+	if not seen_check or d.case_stage[0] != WorldStateScript.CASE_SEARCH or not _has_event(state, 0, "case_search"):
+		_fail("working still never led to a warrant: stage %d evidence %.1f" % [d.case_stage[0], d.evidence[0]])
 		return
+	if not (d.case_file[0] as Dictionary).has(still.id) or (d.case_file[0] as Dictionary).has(vat.id):
+		_fail("case file should hold the working still only: %s" % str(d.case_file[0]))
+		return
+	var snap_case: Dictionary = Snapshot.build_snapshot(state, 0)["districts"][d.index]["my_case"]
+	if not (snap_case.get("file", []) as Array).has(still.id) or float(snap_case.get("evidence", 0.0)) < state.data.bal_f("case_warrant_evidence"):
+		_fail("the player does not see their own case file: %s" % str(snap_case))
+		return
+	if (Snapshot.build_snapshot(state, 1)["districts"][d.index]["my_case"] as Dictionary).get("file", []).size() > 0:
+		_fail("a rival sees the case file")
+		return
+	# A lawyer buys time (twice per warrant, clean money); the judge takes dirty money unless the case is loud.
+	var timer0: int = d.case_timer[0]
+	if not bool(_cmd(state, 0, "lawyer", {"district": d.index}).get("ok", false)) or d.case_timer[0] != timer0 + state.data.bal_i("lawyer_sec"):
+		_fail("lawyer did not delay the warrant")
+		return
+	_cmd(state, 0, "lawyer", {"district": d.index})
+	if bool(_cmd(state, 0, "lawyer", {"district": d.index}).get("ok", false)):
+		_fail("a third lawyer delay")
+		return
+	state.players[0].dirty = state.data.bal_i("bribe_judge") + 5
+	d.evidence[0] = state.data.bal_f("bribe_judge_max_evidence") + 5.0
+	if bool(_cmd(state, 0, "bribe", {"district": d.index}).get("ok", false)):
+		_fail("a judge took money on a loud case")
+		return
+	d.evidence[0] = state.data.bal_f("case_warrant_evidence")
 	state.players[0].dirty = 10
 	if bool(_cmd(state, 0, "bribe", {"district": d.index}).get("ok", false)):
 		_fail("bribed the judge without the cash")
@@ -231,19 +258,25 @@ func _initialize() -> void:
 		_fail("judge bribe: stage %d dirty %d" % [d.case_stage[0], state.players[0].dirty])
 		return
 
-	# The raid: the warrant runs out with the rooms in place; they are lost and the tunnels cave in.
-	d.heat[0] = 90.0
-	Underworld.update(state)
-	Underworld.update(state)
+	# The raid: the next warrant runs out with the still in place; only rooms on file are lost.
+	for _i in range(3000):
+		d.heat[0] = 70.0
+		still.running = true
+		Underworld.update(state)
+		if d.case_stage[0] == WorldStateScript.CASE_SEARCH:
+			break
 	if d.case_stage[0] != WorldStateScript.CASE_SEARCH:
-		_fail("heat 90 gave no warrant: stage %d" % d.case_stage[0])
+		_fail("no second warrant: stage %d" % d.case_stage[0])
 		return
 	state.players[0].dirty = 1000
 	var money_raid: int = state.players[0].money
-	for _i in range(state.data.bal_i("case_search_sec") + 1):
+	for _i in range(d.case_timer[0] + 1):
 		Underworld.update(state)
-	if state.building(still.id) != null or state.building(vat.id) != null or state.dug_by(farm.tile) >= 0:
-		_fail("raid left the rooms or tunnels in place")
+	if state.building(still.id) != null or state.dug_by(still.tile) >= 0:
+		_fail("raid left the still or its tunnel in place")
+		return
+	if state.building(vat.id) == null:
+		_fail("the raid took a room that was never on file")
 		return
 	if not state.is_sealed(farm) or not _has_event(state, 0, "raid") or not _has_event(state, 1, "raid_news"):
 		_fail("raid effects: sealed %s" % str(state.is_sealed(farm)))
@@ -256,6 +289,25 @@ func _initialize() -> void:
 		return
 	if bool(_cmd(state, 0, "toggle_building", _at(farm)).get("ok", false)):
 		_fail("unsealed a sealed farm")
+		return
+
+	# A fall guy: during the next check the vat is given up, a fine is paid, the case closes.
+	vat.paused = false
+	for _i in range(3000):
+		d.heat[0] = 70.0
+		vat.running = true
+		Underworld.update(state)
+		if d.case_stage[0] == WorldStateScript.CASE_CHECK and (d.case_file[0] as Dictionary).has(vat.id):
+			break
+	if d.case_stage[0] != WorldStateScript.CASE_CHECK:
+		_fail("no check on the vat: stage %d" % d.case_stage[0])
+		return
+	var money_fall: int = state.players[0].money
+	if not bool(_cmd(state, 0, "scapegoat", {"district": d.index}).get("ok", false)) or state.building(vat.id) != null:
+		_fail("scapegoat did not give up the vat")
+		return
+	if d.case_stage[0] != WorldStateScript.CASE_RUMORS or state.players[0].money != money_fall - state.data.bal_i("scapegoat_fine") or not _has_event(state, 0, "scapegoat"):
+		_fail("scapegoat: stage %d money %d" % [d.case_stage[0], state.players[0].money - money_fall])
 		return
 
 	# Burning a bar before the police come: gone, nothing to find.

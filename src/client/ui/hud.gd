@@ -5,7 +5,7 @@ const GameDataScript = preload("res://src/sim/game_data.gd")
 const IconFactoryScript = preload("res://src/client/ui/icon_factory.gd")
 
 const PHASE_NAMES: Dictionary = {"dawn": "утро", "day": "день", "dusk": "вечер", "night": "ночь"}
-const CASE_NAMES: Array[String] = ["", "Слухи", "Проверка", "Обыск"]
+const CASE_NAMES: Array[String] = ["", "Слухи", "Проверка", "Ордер", "Слежка"]
 const HUD_LAYER: int = 10
 const TOAST_SEC: float = 6.0
 const MAX_JOURNAL: int = 120
@@ -975,7 +975,7 @@ func _refresh_cases(cases: Array) -> void:
 		var target: Dictionary = _view.call("building_by_id", _case_target)
 		var def: Dictionary = _data.building_def(target.get("type", ""))
 		var place: String = def.get("name", "")
-		_case_btn.text = "%s   ·   %s   ·   %d с    →" % [CASE_NAMES[mini(worst, 3)], place, seconds]
+		_case_btn.text = "%s   ·   %s   ·   %d с    →" % [CASE_NAMES[clampi(worst, 0, CASE_NAMES.size() - 1)], place, seconds]
 
 
 func _rebuild_speed_buttons(speeds: Array) -> void:
@@ -1853,7 +1853,7 @@ func _event_text(e: Dictionary) -> String:
 		"case_check_clean":
 			return "%s: проверка ничего не нашла" % dname
 		"case_search":
-			return "%s: ордер на обыск «%s» — %d с! Всё подпольное в %d кл. найдут. Сожгите или купите судью" % [dname, bname, int(params.get("sec", 0)), _data.bal_i("search_radius")]
+			return "%s: судья подписывает ордер на «%s» — %d с! Облава заберёт цеха из папки. Сожгите их, наймите адвоката или купите судью" % [dname, bname, int(params.get("sec", 0))]
 		"case_search_clean":
 			return "%s: обыск ничего не нашёл" % dname
 		"raid":
@@ -1982,7 +1982,7 @@ func _show_district(index: int) -> void:
 
 
 func _heat_tooltip() -> String:
-	return "Жар — сколько копы о вас знают в этом районе. Растёт от работающих самогонных аппаратов, продаж в подпольных барах, грузовиков с самогоном и отмывания сверх меры; ночью полиция видит меньше. Остывает сам.\n%d — слухи, %d — проверка, %d — обыск." % [roundi(_data.bal_f("case_rumor_heat")), roundi(_data.bal_f("case_check_heat")), roundi(_data.bal_f("case_warrant_heat"))]
+	return "Жар — сколько копы о вас знают в этом районе. Растёт от работающих самогонных аппаратов, продаж в подпольных барах, грузовиков с самогоном и отмывания сверх меры; ночью полиция видит меньше. Остывает сам.\n%d — слухи, %d — за вами следит детектив и собирает улики; по уликам придут инспектор и ордер." % [roundi(_data.bal_f("case_rumor_heat")), roundi(_data.bal_f("case_check_heat"))]
 
 
 # What the police are doing in a district, and what you can do about it.
@@ -1993,7 +1993,10 @@ func _case_ui(district: int, case: Dictionary) -> void:
 	var tname: String = str(_data.building_def(str(target.get("type", ""))).get("name", "здание"))
 	match stage:
 		1:
-			_ui_text("[color=#ffc070]Слухи:[/color] копы присматриваются. Сбавьте обороты — жар сам остынет, а при %d придёт инспектор." % roundi(_data.bal_f("case_check_heat")))
+			_ui_text("[color=#ffc070]Слухи:[/color] копы присматриваются. Сбавьте обороты — жар сам остынет, а при %d появится детектив." % roundi(_data.bal_f("case_check_heat")))
+		4:
+			_ui_bar("Слежка", float(timer) / maxi(1, _data.bal_i("case_watch_sec")), BAR_MID, "улики %d" % roundi(float(case.get("evidence", 0.0))))
+			_ui_text("Детектив следит за «%s»: всё, что работает в %d кл., попадёт в папку. Остановите цеха рядом или переждите ночь." % [tname, _data.bal_i("watch_radius")])
 		2:
 			_ui_bar("Проверка", float(timer) / maxi(1, _data.bal_i("case_check_sec")), BAR_MID, "ещё %d с" % timer)
 			_ui_text("Инспектор у «%s». Остановите цеха в радиусе %d кл. до конца проверки или дайте взятку." % [tname, _data.bal_i("check_radius")])
@@ -2004,7 +2007,7 @@ func _case_ui(district: int, case: Dictionary) -> void:
 			])
 		3:
 			_ui_bar("Обыск", float(timer) / maxi(1, _data.bal_i("case_search_sec")), BAR_BAD, "через %d с" % timer)
-			_ui_text("Ордер на «%s». Уберите помещения в радиусе %d кл. или подкупите судью. При облаве вы потеряете цеха, туннели и часть денег, а здание опечатают." % [tname, _data.bal_i("search_radius")])
+			_ui_text("Ордер на «%s». Облава заберёт цеха из папки (%d) — сожгите их или подкупите судью. Здание опечатают, часть денег изымут." % [tname, (case.get("file", []) as Array).size()])
 			var cost2: int = _data.bal_i("bribe_judge")
 			_ui_buttons([
 				{"text": "Купить судью $%d" % cost2, "cb": func() -> void: _submit("bribe", {"district": district}), "color": DIRTY_COLOR, "disabled": int(_view.call("my_player").get("dirty", 0)) < cost2, "tooltip": "Платится грязными деньгами"},

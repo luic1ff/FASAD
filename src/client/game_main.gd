@@ -136,6 +136,27 @@ func _demo_regions(view: Node) -> void:
 			view.call("focus_tile", Vector2i(int(p[0]), int(p[1])) if int(p[0]) >= 0 else home)
 			get_node("CameraRig").set("_target_zoom", float(p[2]))
 			get_node("CameraRig").set("_current_zoom", float(p[2]))
+		elif arg.begins_with("--tunnel="): # screenshots: a road through the mountain on row y near x ("--tunnel=x,y")
+			var tp: PackedStringArray = arg.trim_prefix("--tunnel=").split(",")
+			var tmap: Object = ws.get("map")
+			var ty: int = int(tp[1])
+			var run_a: int = -1
+			var run_b: int = -1
+			for tx in range(int(tp[0]) - 70, int(tp[0]) + 70):
+				var m: bool = bool(tmap.call("is_mountain", Vector2i(tx, ty)))
+				if m and run_a < 0 and bool(tmap.call("is_land", Vector2i(tx - 1, ty))):
+					run_a = tx
+				elif not m and run_a >= 0 and bool(tmap.call("is_land", Vector2i(tx, ty))):
+					run_b = tx
+					break
+			if run_b > run_a and run_a >= 0:
+				for tx2 in range(run_a - 4, run_b + 4):
+					tmap.call("set_road", Vector2i(tx2, ty), 0)
+				print("TUNNEL ", run_a, "..", run_b, " row ", ty)
+			else:
+				print("TUNNEL none on row ", ty, " ", run_a)
+		elif arg.begins_with("--yaw="):
+			get_node("CameraRig").set("_target_yaw", float(arg.trim_prefix("--yaw=")))
 		elif arg.begins_with("--pitch="):
 			get_node("CameraRig").set("_target_pitch", float(arg.trim_prefix("--pitch=")))
 		elif arg.begins_with("--pick="):
@@ -213,8 +234,8 @@ func _demo_mafia(net: Node, ws: Object, home: Vector2i) -> void:
 		ws.call("dig", 0, t0 + Vector2i(-6, dy))
 	ws.set("dig_version", int(ws.get("dig_version")) + 1)
 	var bar: Object = ws.call("add_under", 0, "speakeasy", t0, 0)
-	ws.call("add_under", 0, "still", t0 + Vector2i(-2, 0), 0)
-	ws.call("add_under", 0, "mash_vat", t0 + Vector2i(-4, 0), 0)
+	var still_room: Object = ws.call("add_under", 0, "still", t0 + Vector2i(-2, 0), 0)
+	var vat_room: Object = ws.call("add_under", 0, "mash_vat", t0 + Vector2i(-4, 0), 0)
 	ws.call("add_under", 0, "stash", t0 + Vector2i(-6, 1), 0)
 	(bar.get("stock") as Dictionary)["moonshine"] = 14
 	ws.set("nets_dirty", true)
@@ -229,10 +250,20 @@ func _demo_mafia(net: Node, ws: Object, home: Vector2i) -> void:
 	((d.get("heat_src") as Array)[0] as Dictionary)["still"] = 14.0
 	((d.get("heat_src") as Array)[0] as Dictionary)["sales"] = 6.0
 	get_node("RegionHUD").set("_cases_open", true)
-	# "--police=check|search|raid": screenshots of the visible police (police_view.gd).
+	# "--police=watch|check|search|raid": screenshots of the visible police (police_view.gd); "--board" opens the case board.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--police="):
-			var stage: int = {"check": 2, "search": 3, "raid": 3}.get(arg.trim_prefix("--police="), 2)
+			var stage: int = {"watch": 4, "check": 2, "search": 3, "raid": 3}.get(arg.trim_prefix("--police="), 2)
+			var ev: PackedFloat32Array = d.get("evidence")
+			ev[0] = 28.0 if stage == 4 else (52.0 if stage == 2 else 81.0)
+			d.set("evidence", ev)
+			var file: Dictionary = (d.get("case_file") as Array)[0]
+			if still_room != null:
+				file[int(still_room.get("id"))] = true
+			if vat_room != null and stage != 4:
+				file[int(vat_room.get("id"))] = true
+			if bar != null and stage == 3:
+				file[int(bar.get("id"))] = true
 			heat[0] = 75.0 if stage == 3 else 55.0
 			d.set("heat", heat)
 			var st: PackedInt32Array = d.get("case_stage")
@@ -250,6 +281,10 @@ func _demo_mafia(net: Node, ws: Object, home: Vector2i) -> void:
 				get_node("CameraRig").set("_target_zoom", 34.0)
 				get_node("CameraRig").set("_current_zoom", 34.0)
 				net.call("request_set_speed", 1)
+			if OS.get_cmdline_user_args().has("--board"):
+				await get_tree().create_timer(1.5).timeout
+				var board: Control = get_node("RegionHUD").get("_board")
+				board.call("open", int(saloon.get("district")))
 
 
 func _frames(n: int) -> void: # the server steps at the tick rate: give each intent time to land

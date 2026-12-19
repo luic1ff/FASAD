@@ -53,6 +53,7 @@ var selected_tile: Vector2i = Vector2i(-1, -1)
 var hovered_tile: Vector2i = Vector2i(-1, -1)
 var hover_block_reason: String = ""
 var hover_cost: int = 0
+var hover_bricks: int = 0 # bricks the hovered road takes (tunnels through mountains)
 var build_rot: int = -1
 var hover_rot: int = 0
 var halls: Array = [] # Regions hall entries from the snapshot
@@ -68,6 +69,9 @@ var _buildings_by_id: Dictionary = {}
 var _building_nodes: Dictionary = {} # id -> Node3D
 var _truck_nodes: Dictionary = {}
 var _truck_targets: Dictionary = {}
+var _mtn_depth: PackedFloat32Array = PackedFloat32Array() # tiles from the mountain foot (cliff rocks)
+var _mtn_cfg: Dictionary = {}
+var _cliff_root: Node3D = null
 var _truck_motion: Dictionary = {} # truck id -> vehicle_motion.gd (lane, wheels, smooth bends)
 var _roads_root: Node3D = null
 var _rings_root: Node3D = null
@@ -177,6 +181,7 @@ func _drop_world() -> void:
 	_road_preview = null
 	_under = null
 	_police = null
+	_cliff_root = null
 	_rings_key = ""
 	_road_version = -1
 	_focused = false
@@ -609,9 +614,11 @@ func _build_mountains(parent: Node3D) -> void:
 	var verts: PackedVector3Array = PackedVector3Array()
 	var cols: PackedColorArray = PackedColorArray()
 	var idx: PackedInt32Array = PackedInt32Array()
-	var rock: Color = Color(0.42, 0.38, 0.33)
-	var rock2: Color = Color(0.3, 0.28, 0.26)
-	var foot: Color = Color(0.4, 0.43, 0.3)
+	var mcfg: Dictionary = _cfg().get("mountain", {})
+	var relief_k: float = float(mcfg.get("relief", 1.0))
+	var rock: Color = Color(0.5, 0.5, 0.48) # the low ground between the cliff rocks
+	var rock2: Color = Color(0.4, 0.4, 0.4)
+	var foot: Color = Color(0.4, 0.46, 0.3)
 	var snow: Color = Color(0.94, 0.95, 0.98)
 	for ty in range(hgt):
 		for tx in range(w):
@@ -631,7 +638,7 @@ func _build_mountains(parent: Node3D) -> void:
 							var py: float = float(gj) * 0.5
 							var up: float = clampf(v, 0.0, 7.0)
 							var crag: float = noise.get_noise_2d(px * 4.0, py * 4.0)
-							var h: float = pow(up, 0.85) * 1.7 + crag * 1.5 * minf(1.0, up) + (0.0 if up > 0.0 else -0.15)
+							var h: float = (pow(up, 0.85) * 1.7 + crag * 1.5 * minf(1.0, up)) * relief_k + (0.0 if up > 0.0 else -0.15)
 							h = maxf(-0.15, h)
 							verts.append(Vector3((px - float(w) * 0.5) * TILE, h, (py - float(hgt) * 0.5) * TILE))
 							var col: Color = foot.lerp(rock, clampf(h / 3.0, 0.0, 1.0)).lerp(rock2, clampf(crag * 0.8 + 0.3, 0.0, 1.0) * clampf(h / 6.0, 0.0, 1.0))
@@ -672,6 +679,81 @@ func _build_mountains(parent: Node3D) -> void:
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	parent.add_child(mi)
+	_mtn_depth = depth
+	_mtn_cfg = mcfg
+	_cliff_root = Node3D.new()
+	parent.add_child(_cliff_root)
+	_build_cliff_rocks(_cliff_root, depth, mcfg)
+
+
+# The mountains themselves: stacked KayKit cliff rocks, taller towards the heart of the range; tall
+# spires deep inside, snowy caps on the highest, boulders and pines on the foothills.
+func _build_cliff_rocks(parent: Node3D, depth: PackedFloat32Array, mcfg: Dictionary) -> void:
+	var w: int = map.width
+	var kinds: Array[String] = ["mtn_wide_a", "mtn_wide_b", "mtn_tall_a", "mtn_tall_b", "boulder", "pine", "pine_tall"]
+	var xfs: Dictionary = {}
+	var tints: Dictionary = {}
+	for k in kinds:
+		xfs[k] = [] as Array[Transform3D]
+		tints[k] = [] as Array[Color]
+	var tint: Color = _col(mcfg.get("rock_tint", []), Color(1, 1, 1))
+	var mouths: Array[Vector2i] = [] # tunnel ends: the rocks keep clear of the portals
+	for v in map.road_list():
+		var rt: Vector2i = Vector2i((v >> 3) % w, (v >> 3) / w)
+		if map.is_mountain(rt):
+			for dd in CityMapScript.DIRS:
+				if map.is_road(rt + dd) and not map.is_mountain(rt + dd):
+					mouths.append(rt)
+	var snow_from: float = float(mcfg.get("snow_from", 99.0))
+	for i in range(depth.size()):
+		var d: float = depth[i]
+		if d < 1.0:
+			continue
+		var t: Vector2i = Vector2i(i % w, i / w)
+		var hsh: int = absi((t.x * 73856093) ^ (t.y * 19349663))
+		var r1: float = float(hsh % 1000) / 1000.0
+		var r2: float = float((hsh >> 10) % 1000) / 1000.0
+		var r3: float = float((hsh >> 20) % 1000) / 1000.0
+		if map.is_road(t): # a tunnel runs here: its portals stand at the ends instead
+			continue
+		var by_mouth: bool = false
+		for mo in mouths:
+			if maxi(absi(mo.x - t.x), absi(mo.y - t.y)) <= 2:
+				by_mouth = true
+				break
+		if by_mouth:
+			continue
+		var yaw: float = r1 * TAU
+		var grid: int = int(mcfg.get("grid", 1))
+		var on_grid: bool = t.x % grid == 0 and t.y % grid == 0
+		var centre: Vector3 = tile_to_world(Vector2(t)) + Vector3(r2 - 0.5, 0.0, r3 - 0.5) * TILE * (0.9 if on_grid else 0.5)
+		if d < 2.0 and r1 < float(mcfg.get("foot_pines", 0.4)): # the foothills: pines and boulders
+			var pk: String = "pine" if r2 < 0.6 else "pine_tall"
+			(xfs[pk] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * lerpf(0.9, 1.3, r3)), centre))
+			(tints[pk] as Array[Color]).append(Color(0.9, 0.95, 0.9))
+			continue
+		if not on_grid and d >= 2.0: # inside the range the big rocks of the grid cover the tile
+			continue
+		var height: float = minf(float(mcfg.get("base", 1.6)) + float(mcfg.get("per_depth", 1.2)) * (d - 1.0), float(mcfg.get("max", 10.0)))
+		height *= lerpf(0.8, 1.2, r3)
+		var kind: String = "mtn_wide_a" if r2 < 0.5 else "mtn_wide_b"
+		if d >= float(mcfg.get("spire_depth", 3)) and r1 < float(mcfg.get("spire_chance", 0.3)):
+			kind = "mtn_tall_a" if r2 < 0.5 else "mtn_tall_b"
+			height *= 1.25
+		elif d < 2.0:
+			if not on_grid:
+				continue
+			kind = "boulder"
+			height = lerpf(1.2, 2.2, r2)
+		var c: Color = tint * lerpf(0.9, 1.06, r1)
+		if height > snow_from: # the highest crowns go pale: snow and frost
+			c = c.lerp(Color(1.5, 1.5, 1.55), clampf((height - snow_from) / 3.0, 0.0, 0.7))
+		(xfs[kind] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * height), centre + Vector3(0, -0.25, 0)))
+		(tints[kind] as Array[Color]).append(Color(c.r, c.g, c.b, 1.0))
+	for k2 in kinds:
+		if (xfs[k2] as Array).is_empty():
+			continue
+		parent.add_child(_flora.instance(k2, xfs[k2], tints[k2], false, 0.0))
 
 
 # Mean depth of the tiles that touch grid point (gi, gj) on the half-tile grid.
@@ -1114,6 +1196,8 @@ func _rebuild_roads() -> void:
 	var bridge_xf: Array[Transform3D] = []
 	var list: PackedInt32Array = map.road_list()
 	var dirty: Dictionary = {}
+	var portals: Array[Transform3D] = []
+	var tunnel_tiles: int = 0
 	for v in list:
 		var idx: int = v >> 3
 		var t: Vector2i = Vector2i(idx % map.width, idx / map.width)
@@ -1139,6 +1223,14 @@ func _rebuild_roads() -> void:
 		while turns < 4 and base != mask and kind != "single" and kind != "cross":
 			base = _rotate_mask(base)
 			turns += 1
+		if map.is_mountain(t): # a tunnel: no road surface inside the rock, portals at the mouths
+			tunnel_tiles += 1
+			for i2 in range(4):
+				var out_t: Vector2i = t + CityMapScript.DIRS[i2]
+				if map.is_road(out_t) and not map.is_mountain(out_t):
+					var dir: Vector3 = Vector3(float(CityMapScript.DIRS[i2].x), 0.0, float(CityMapScript.DIRS[i2].y))
+					portals.append(Transform3D(Basis(Vector3.UP, atan2(dir.x, dir.z) + PI).scaled(Vector3.ONE * TILE * 1.1), tile_to_world(Vector2(t)) + dir * TILE * 0.3))
+			continue
 		var model: String = str(pieces.get(kind, "roads/road-square"))
 		if not by_piece.has(model):
 			by_piece[model] = [] as Array[Transform3D]
@@ -1164,6 +1256,15 @@ func _rebuild_roads() -> void:
 		_roads_root.add_child(mmi)
 	for c2 in dirty.keys():
 		_rebuild_tree_chunk(c2)
+	for xf in portals:
+		var portal: Node3D = _kit.instance("res://assets/period/v2/tunnel_portal.tscn")
+		portal.transform = xf
+		_roads_root.add_child(portal)
+	if _cliff_root != null and int(_cliff_root.get_meta("tunnels", 0)) != tunnel_tiles:
+		_cliff_root.set_meta("tunnels", tunnel_tiles)
+		for c3 in _cliff_root.get_children():
+			c3.queue_free()
+		_build_cliff_rocks(_cliff_root, _mtn_depth, _mtn_cfg) # rocks step aside for the tunnel
 
 
 static func _rotate_mask(m: int) -> int:
@@ -1366,6 +1467,7 @@ func _update_hover(mouse: Vector2) -> void:
 			if _road_start.x >= 0:
 				var path: Array[Vector2i] = Regions.road_path(_road_start, tile)
 				hover_cost = 0
+				hover_bricks = 0
 				var fine: Array[Vector2i] = []
 				for p in path:
 					if map.is_road(p):
@@ -1377,6 +1479,7 @@ func _update_hover(mouse: Vector2) -> void:
 						hover_block_reason = why
 						break
 					hover_cost += Regions.road_tile_cost(data, map, p)
+					hover_bricks += Regions.road_tile_bricks(data, map, p)
 					fine.append(p)
 				_show_road_preview(fine)
 			else:
@@ -1384,6 +1487,7 @@ func _update_hover(mouse: Vector2) -> void:
 				if hover_block_reason == "" and _buildings_by_tile.has(tile):
 					hover_block_reason = "здесь здание"
 				hover_cost = Regions.road_tile_cost(data, map, tile) if hover_block_reason == "" else 0
+				hover_bricks = Regions.road_tile_bricks(data, map, tile) if hover_block_reason == "" else 0
 
 
 func _ensure_ghost(type_id: String) -> void:

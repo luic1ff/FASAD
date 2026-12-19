@@ -5,7 +5,7 @@ extends RefCounted
 # between machines can never give two players different maps.
 #
 # How fairness is reached (all numbers in data/world_map.json):
-#   1. terrain from noise: coast, rivers, lakes, mountain ridges; every walkable tile is reachable by road;
+#   1. terrain from noise: coast, rivers that run from inland springs down to the sea, lakes, mountain ridges; every walkable tile is reachable by road;
 #   2. regions are a power diagram: the weights of its seeds are adjusted until every region holds the
 #      same amount of buildable land (mountains and water do not count);
 #   3. every region gets exactly one resource of each group (coal or iron, limestone or sand, fruit or
@@ -114,52 +114,283 @@ func _coast() -> void:
 	var freq: float = float(c.get("noise_freq", 3.0))
 	var st: Array = c.get("stretch", [1.0, 1.0])
 	var stretch: Vector2 = Vector2(float(st[0]), float(st[1]))
+	var damp: float = float(c.get("detail", 0.0)) * float(mini(width, height)) # small bays and capes
+	var dfreq: float = float(c.get("detail_freq", 10.0))
 	for y in range(margin, height - margin):
 		for x in range(margin, width - margin):
 			var p: Vector2 = Vector2(x + 0.5, y + 0.5)
 			var d: float = ((p - mid) / stretch).length()
-			if d < r + _noise.get_noise_2d(p.x / float(width) * freq, p.y / float(height) * freq) * amp:
+			var edge: float = _noise.get_noise_2d(p.x / float(width) * freq, p.y / float(height) * freq) * amp
+			edge += _noise.get_noise_2d(p.x / float(width) * dfreq + 57.0, p.y / float(height) * dfreq - 13.0) * damp
+			if d < r + edge:
 				terrain[y * width + x] = LAND
 
 
-# A main river right across the continent at a random angle and a tributary that joins it.
+# Rivers rise inland and run down to the sea the cheapest way over a rough height field (Dijkstra from
+# the coast on a coarse grid), so they wind, tributaries join one trunk, and they widen towards the
+# mouth. Some springs start in a small lake. The bed is smoothed and warped by one noise field for all
+# rivers, so junctions meet.
 func _rivers() -> void:
 	var c: Dictionary = _cfg.get("rivers", {})
 	if c.is_empty():
 		return
-	var size: Vector2 = Vector2(width, height)
-	var mid: Vector2 = size * 0.5
-	var angle: float = _rng.randf_range(0.0, TAU)
-	var dir: Vector2 = Vector2.from_angle(angle)
-	var side: Vector2 = dir.orthogonal()
-	var shift: float = _rng.randf_range(-1.0, 1.0) * float(c.get("shift", 0.12)) * size.y
-	var a: Vector2 = mid + side * shift - dir * size.length() * 0.5
-	var b: Vector2 = mid + side * shift + dir * size.length() * 0.5
-	var meander: float = float(c.get("meander", 9.0))
-	_river(a, b, float(c.get("width", 2.2)), meander)
-	var join: Vector2 = a.lerp(b, _rng.randf_range(0.4, 0.6))
-	var away: Vector2 = side.rotated(_rng.randf_range(-0.5, 0.5)) * (-1.0 if shift > 0.0 else 1.0)
-	_river(join + away * size.length() * 0.5, join, float(c.get("tributary_width", 1.6)), meander * 0.7)
-
-
-func _river(a: Vector2, b: Vector2, w: float, meander: float) -> void:
-	var perp: Vector2 = (b - a).normalized().orthogonal()
-	var waves: float = _rng.randf_range(2.0, 4.0)
-	var phase: float = _rng.randf_range(0.0, 50.0)
-	var half: float = w * 0.5
-	var steps: int = int(a.distance_to(b) * 3.0)
-	var ri: int = ceili(half) + 1
-	for i in range(steps + 1):
-		var t: float = float(i) / float(steps)
-		var p: Vector2 = a.lerp(b, t) + perp * (sin(t * PI * waves) * meander + _noise.get_noise_2d(t * 6.0, phase) * meander * 0.8)
-		for dy in range(-ri, ri + 1):
-			for dx in range(-ri, ri + 1):
-				var x: int = floori(p.x) + dx
-				var y: int = floori(p.y) + dy
-				if x < 0 or y < 0 or x >= width or y >= height or terrain[y * width + x] != LAND:
+	var g: int = maxi(2, int(c.get("grid", 3)))
+	var gw: int = ceili(float(width) / float(g))
+	var gh: int = ceili(float(height) / float(g))
+	var cells: int = gw * gh
+	var land: PackedByteArray = PackedByteArray()
+	land.resize(cells)
+	for gy in range(gh):
+		for gx in range(gw):
+			var tx: int = mini(gx * g + g / 2, width - 1)
+			var ty: int = mini(gy * g + g / 2, height - 1)
+			land[gy * gw + gx] = 1 if terrain[ty * width + tx] == LAND else 0
+	# Cost to reach the sea from every cell, and which way.
+	var dist: PackedFloat32Array = PackedFloat32Array()
+	dist.resize(cells)
+	dist.fill(INF)
+	var parent: PackedInt32Array = PackedInt32Array()
+	parent.resize(cells)
+	parent.fill(-1)
+	var heap_c: PackedInt32Array = PackedInt32Array()
+	var heap_d: PackedFloat32Array = PackedFloat32Array()
+	for i in range(cells):
+		if land[i] == 0:
+			continue
+		var gx2: int = i % gw
+		var gy2: int = i / gw
+		var coast: bool = false
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var nx: int = gx2 + dx
+				var ny: int = gy2 + dy
+				if nx < 0 or ny < 0 or nx >= gw or ny >= gh or land[ny * gw + nx] == 0:
+					coast = true
+		if coast:
+			dist[i] = 0.0
+			_heap_push(heap_c, heap_d, i, 0.0)
+	var rough: float = float(c.get("rough", 3.0))
+	var rf: float = float(c.get("rough_freq", 0.03)) * float(g)
+	while not heap_c.is_empty():
+		var top: Array = _heap_pop(heap_c, heap_d)
+		var cur: int = top[0]
+		if float(top[1]) > dist[cur]:
+			continue
+		var cx: int = cur % gw
+		var cy: int = cur / gw
+		for dy2 in range(-1, 2):
+			for dx2 in range(-1, 2):
+				if dx2 == 0 and dy2 == 0:
 					continue
-				if Vector2(x + 0.5, y + 0.5).distance_to(p) <= half:
-					terrain[y * width + x] = RIVER
+				var nx2: int = cx + dx2
+				var ny2: int = cy + dy2
+				if nx2 < 0 or ny2 < 0 or nx2 >= gw or ny2 >= gh:
+					continue
+				var ni: int = ny2 * gw + nx2
+				if land[ni] == 0:
+					continue
+				var hill: float = 0.5 + 0.5 * _noise.get_noise_2d(float(nx2) * rf + 41.0, float(ny2) * rf - 17.0)
+				var nd: float = dist[cur] + (1.41421 if dx2 != 0 and dy2 != 0 else 1.0) * (1.0 + rough * hill)
+				if nd < dist[ni]:
+					dist[ni] = nd
+					parent[ni] = cur
+					_heap_push(heap_c, heap_d, ni, nd)
+	# Springs: the farthest-from-the-sea cells, apart from each other.
+	var far: float = 0.0
+	for i2 in range(cells):
+		if dist[i2] < INF:
+			far = maxf(far, dist[i2])
+	var cand: Array = []
+	for i3 in range(cells):
+		if dist[i3] < INF and dist[i3] >= far * float(c.get("spring_depth", 0.45)):
+			cand.append([dist[i3] + _rng.randf() * far * 0.15, i3])
+	cand.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
+	var span: Array = c.get("count", [3, 4])
+	var want: int = _rng.randi_range(int(span[0]), int(span[1]))
+	var spacing: float = float(c.get("spacing", 70)) / float(g)
+	var springs: Array[int] = []
+	for e in cand:
+		var ci: int = int(e[1])
+		var ok: bool = true
+		for s in springs:
+			if Vector2(ci % gw, ci / gw).distance_to(Vector2(s % gw, s / gw)) < spacing:
+				ok = false
+				break
+		if ok:
+			springs.append(ci)
+			if springs.size() >= want:
+				break
+	# Flow: how many springs drain through a cell, and the longest way from a spring to it.
+	var flow: PackedInt32Array = PackedInt32Array()
+	flow.resize(cells)
+	var upstream: PackedFloat32Array = PackedFloat32Array()
+	upstream.resize(cells)
+	var paths: Array = []
+	for s2 in springs:
+		var path: PackedInt32Array = PackedInt32Array()
+		var at: int = s2
+		var steps: float = 0.0
+		while at >= 0:
+			path.append(at)
+			flow[at] += 1
+			upstream[at] = maxf(upstream[at], steps * float(g))
+			steps += 1.0
+			at = parent[at]
+		paths.append(path)
+	var w0: float = float(c.get("width_source", 1.2))
+	var w1: float = float(c.get("width_mouth", 3.2))
+	var wmax: float = float(c.get("width_max", 4.2))
+	var trib: float = float(c.get("tributary", 0.5))
+	var ref_len: float = maxf(1.0, float(c.get("ref_length", 160)))
+	var used: PackedByteArray = PackedByteArray()
+	used.resize(cells)
+	for k in range(paths.size()):
+		var path2: PackedInt32Array = paths[k]
+		var pts: PackedVector2Array = PackedVector2Array()
+		var ws: PackedFloat32Array = PackedFloat32Array()
+		var reached: bool = false
+		for ci2 in path2:
+			pts.append(Vector2(float(ci2 % gw) * g + g * 0.5, float(ci2 / gw) * g + g * 0.5))
+			var wv: float = w0 + (w1 - w0) * clampf(upstream[ci2] / ref_len, 0.0, 1.0) + trib * float(flow[ci2] - 1)
+			ws.append(minf(wv, wmax))
+			if used[ci2] != 0 and used[ci2] != k + 1: # joined a river drawn before: stop at the junction
+				reached = true
+				break
+			var beside: int = _river_beside(used, ci2, gw, gh, k + 1)
+			if beside >= 0 and pts.size() > 2: # running next to one: join it here instead of side by side
+				pts.append(Vector2(float(beside % gw) * g + g * 0.5, float(beside / gw) * g + g * 0.5))
+				ws.append(ws[ws.size() - 1])
+				reached = true
+				break
+			used[ci2] = k + 1
+		if pts.size() < 2:
+			continue
+		if not reached: # out into the sea, a little wider: the mouth
+			var last: Vector2 = pts[pts.size() - 1]
+			var dirv: Vector2 = (last - pts[pts.size() - 2]).normalized()
+			pts.append(last + dirv * float(g) * 2.5)
+			ws.append(ws[ws.size() - 1] * float(c.get("estuary", 1.35)))
+		_draw_river(pts, ws, c)
+		var src: Vector2 = pts[0]
+		if _rng.randf() < float(c.get("source_lake", 0.5)):
+			var lr: Array = c.get("lake_radius", [2.5, 5.0])
+			_blob(src, _rng.randf_range(float(lr[0]), float(lr[1])))
+
+
+# A cell of another river right next to `ci`, or -1.
+static func _river_beside(used: PackedByteArray, ci: int, gw: int, gh: int, me: int) -> int:
+	var cx: int = ci % gw
+	var cy: int = ci / gw
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var nx: int = cx + dx
+			var ny: int = cy + dy
+			if nx < 0 or ny < 0 or nx >= gw or ny >= gh:
+				continue
+			var v: int = used[ny * gw + nx]
+			if v != 0 and v != me:
+				return ny * gw + nx
+	return -1
+
+
+# Smooth (Chaikin), warp by the shared noise field, then stamp the bed along the line.
+func _draw_river(pts: PackedVector2Array, ws: PackedFloat32Array, c: Dictionary) -> void:
+	for _it in range(3):
+		var np: PackedVector2Array = PackedVector2Array([pts[0]])
+		var nw: PackedFloat32Array = PackedFloat32Array([ws[0]])
+		for i in range(pts.size() - 1):
+			np.append(pts[i].lerp(pts[i + 1], 0.25))
+			np.append(pts[i].lerp(pts[i + 1], 0.75))
+			nw.append(lerpf(ws[i], ws[i + 1], 0.25))
+			nw.append(lerpf(ws[i], ws[i + 1], 0.75))
+		np.append(pts[pts.size() - 1])
+		nw.append(ws[ws.size() - 1])
+		pts = np
+		ws = nw
+	var warp: float = float(c.get("warp", 5.0))
+	var wf: float = float(c.get("warp_freq", 0.02))
+	for i2 in range(pts.size()):
+		var p: Vector2 = pts[i2]
+		pts[i2] = p + Vector2(_noise.get_noise_2d(p.x * wf + 133.0, p.y * wf), _noise.get_noise_2d(p.x * wf, p.y * wf - 271.0)) * warp
+	for i3 in range(pts.size() - 1):
+		var a: Vector2 = pts[i3]
+		var b: Vector2 = pts[i3 + 1]
+		var n: int = maxi(1, ceili(a.distance_to(b) / 0.4))
+		for k in range(n + 1):
+			var t: float = float(k) / float(n)
+			_stamp(a.lerp(b, t), maxf(0.75, lerpf(ws[i3], ws[i3 + 1], t) * 0.5))
+
+
+func _stamp(p: Vector2, r: float) -> void:
+	var ri: int = ceili(r) + 1
+	for dy in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			var x: int = floori(p.x) + dx
+			var y: int = floori(p.y) + dy
+			if x < 0 or y < 0 or x >= width or y >= height or terrain[y * width + x] != LAND:
+				continue
+			if Vector2(x + 0.5, y + 0.5).distance_to(p) <= r:
+				terrain[y * width + x] = RIVER
+
+
+# A small lake with a ragged shore.
+func _blob(p: Vector2, r: float) -> void:
+	var ri: int = ceili(r * 1.4) + 1
+	for dy in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			var x: int = floori(p.x) + dx
+			var y: int = floori(p.y) + dy
+			if x < 0 or y < 0 or x >= width or y >= height or terrain[y * width + x] != LAND:
+				continue
+			var q: Vector2 = Vector2(x + 0.5, y + 0.5) - p
+			var edge: float = r * (1.0 + 0.35 * _noise.get_noise_2d(cos(q.angle()) * 1.7 + p.x, sin(q.angle()) * 1.7 + p.y))
+			if q.length() <= edge:
+				terrain[y * width + x] = RIVER
+
+
+static func _heap_push(hc: PackedInt32Array, hd: PackedFloat32Array, c: int, d: float) -> void:
+	hc.append(c)
+	hd.append(d)
+	var i: int = hc.size() - 1
+	while i > 0:
+		var up: int = (i - 1) / 2
+		if hd[up] <= hd[i]:
+			break
+		var tc: int = hc[up]
+		hc[up] = hc[i]
+		hc[i] = tc
+		var td: float = hd[up]
+		hd[up] = hd[i]
+		hd[i] = td
+		i = up
+
+
+static func _heap_pop(hc: PackedInt32Array, hd: PackedFloat32Array) -> Array:
+	var out: Array = [hc[0], hd[0]]
+	var last: int = hc.size() - 1
+	hc[0] = hc[last]
+	hd[0] = hd[last]
+	hc.resize(last)
+	hd.resize(last)
+	var i: int = 0
+	while true:
+		var l: int = i * 2 + 1
+		var r: int = l + 1
+		var m: int = i
+		if l < last and hd[l] < hd[m]:
+			m = l
+		if r < last and hd[r] < hd[m]:
+			m = r
+		if m == i:
+			break
+		var tc: int = hc[m]
+		hc[m] = hc[i]
+		hc[i] = tc
+		var td: float = hd[m]
+		hd[m] = hd[i]
+		hd[i] = td
+		i = m
+	return out
 
 
 func _lakes() -> void:

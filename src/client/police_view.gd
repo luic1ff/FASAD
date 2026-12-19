@@ -1,13 +1,16 @@
 extends Node3D
 # «Регионы»: the police you can see. Built only from what the snapshot already gives this player:
 #   - your heat per region  -> patrol cars cruise the roads there (more heat, more patrols);
-#   - your cases            -> a check: an inspector's car drives up to the address, parks, the inspector
+#   - your cases            -> a watch: a detective in a trench coat paces the street by the address,
+#                              an amber ring shows how far he sees;
+#                              a check: an inspector's car drives up to the address, parks, the inspector
 #                              waits at the door, a blue ring shows how far the check reaches, red pins
 #                              mark your running rooms inside it;
 #                              a search: three squad cars race in with sirens, officers and a striped
 #                              cordon close the building, the ring turns red and pulses;
 #   - the raid event        -> dust bursts where the rooms cave in, officers carry crates to the cars,
 #                              «ОБЛАВА» over the address; the building stays boarded up while sealed;
+#   - your case file        -> red thread from the address to every room the police can point at;
 #   - rivals' raids (news)  -> only sirens cruising in that region: the papers never name the owner.
 # Nothing here reaches the simulation; rivals' cases are never in this player's snapshot.
 
@@ -17,6 +20,9 @@ const Underworld = preload("res://src/sim/underworld.gd")
 const VehicleMotionScript = preload("res://src/client/vehicle_motion.gd")
 const CASE_CHECK: int = 2
 const CASE_SEARCH: int = 3
+const CASE_WATCH: int = 4
+const AMBER: Color = Color(1.0, 0.72, 0.25)
+const STAGE_RANK: Dictionary = {4: 1, 2: 2, 3: 3}
 const TILE: float = 2.0
 const LANE: float = 0.42 # metres right of the road's middle
 const PATROL_SPEED: float = 1.5 # tiles per second
@@ -46,6 +52,8 @@ var _raided: Dictionary = {} # district -> time of its raid event (this player)
 var _news: Dictionary = {} # district -> time until rivals' raid sirens cruise there
 var _target_of: Dictionary = {} # district -> last checked/searched building id
 var _mats: Dictionary = {}
+var _people: Dictionary = {} # kind -> PackedScene
+var _walkers: Array = [] # Dictionary: node, a, b, t, speed, mode ("pace" | "carry"), crate, wait
 
 
 func setup(view: Node3D, map: CityMapScript, data: Object, kit: Object) -> void:
@@ -113,10 +121,10 @@ func _sync_scenes(cases: Array, buildings: Dictionary) -> void:
 		var c: Dictionary = c_var
 		var stage: int = int(c.get("stage", 0))
 		var target: int = int(c.get("target", -1))
-		if stage < CASE_CHECK or not buildings.has(target):
+		if not STAGE_RANK.has(stage) or not buildings.has(target):
 			continue
 		_target_of[int(c["district"])] = target
-		if not wanted.has(target) or stage > int((wanted[target] as Dictionary)["stage"]):
+		if not wanted.has(target) or int(STAGE_RANK[stage]) > int(STAGE_RANK[int((wanted[target] as Dictionary)["stage"])]):
 			wanted[target] = c
 	for id_var in _scenes.keys():
 		if wanted.has(id_var):
@@ -135,10 +143,12 @@ func _sync_scenes(cases: Array, buildings: Dictionary) -> void:
 			sc2 = _scene_for(int(target), buildings[target], int(c2["district"]))
 			_scenes[target] = sc2
 		var stage2: int = int(c2["stage"])
-		if stage2 != int(sc2["stage"]):
-			_set_stage(sc2, stage2, buildings)
+		var key: String = str(stage2) + str(c2.get("file", []))
+		if key != str(sc2.get("key", "")):
+			sc2["key"] = key
+			_set_stage(sc2, c2, buildings)
 		var label: Label3D = sc2["label"]
-		label.text = "%s  ·  %d с" % ["ОБЫСК" if stage2 == CASE_SEARCH else "ПРОВЕРКА", int(c2.get("timer", 0))]
+		label.text = "%s  ·  %d с" % [{CASE_WATCH: "СЛЕЖКА", CASE_CHECK: "ПРОВЕРКА", CASE_SEARCH: "ОРДЕР"}.get(stage2, ""), int(c2.get("timer", 0))]
 
 
 func _scene_for(target: int, b: Dictionary, district: int) -> Dictionary:
@@ -154,33 +164,51 @@ func _scene_for(target: int, b: Dictionary, district: int) -> Dictionary:
 		"door": door, "stage": 0, "cars": [], "ring": null, "pins": [], "dressing": null}
 
 
-func _set_stage(sc: Dictionary, stage: int, buildings: Dictionary) -> void:
+func _set_stage(sc: Dictionary, c: Dictionary, buildings: Dictionary) -> void:
+	var stage: int = int(c.get("stage", 0))
+	var stage_changed: bool = stage != int(sc["stage"])
 	sc["stage"] = stage
 	var root: Node3D = sc["root"]
 	var r: Rect2i = sc["rect"]
 	var search: bool = stage == CASE_SEARCH
+	var watch: bool = stage == CASE_WATCH
 	if sc["ring"] != null:
 		(sc["ring"] as Node).queue_free()
-	var radius: int = int(_data.call("bal_i", "search_radius" if search else "check_radius"))
-	var ring_r: float = float(radius) + float(maxi(r.size.x, r.size.y)) * 0.5
-	var ring: MeshInstance3D = _view.call("_ring", sc["center"], ring_r, Color(RED, 0.55) if search else Color(0.55, 0.75, 1.0, 0.5), 0.35)
-	root.add_child(ring)
-	sc["ring"] = ring
-	(sc["label"] as Label3D).modulate = Color(1.0, 0.45, 0.38) if search else Color(0.7, 0.85, 1.0)
+		sc["ring"] = null
+	var radius: int = int(_data.call("bal_i", "watch_radius" if watch else "check_radius"))
+	if not search: # a warrant reaches only the rooms on file: the threads show them, no ring
+		var ring_r: float = float(radius) + float(maxi(r.size.x, r.size.y)) * 0.5
+		var ring: MeshInstance3D = _view.call("_ring", sc["center"], ring_r, Color(AMBER, 0.45) if watch else Color(0.55, 0.75, 1.0, 0.5), 0.3)
+		root.add_child(ring)
+		sc["ring"] = ring
+	(sc["label"] as Label3D).modulate = Color(1.0, 0.45, 0.38) if search else (AMBER if watch else Color(0.7, 0.85, 1.0))
 	for p in sc["pins"]:
 		(p as Node).queue_free()
 	sc["pins"] = []
-	for e_var in buildings.values(): # your rooms the police would find from this address
-		var e: Dictionary = e_var
-		if str(e.get("layer", "")) != "basement":
+	var marked: Dictionary = {}
+	for id in c.get("file", []): # rooms on file: a pin and a red thread back to the address
+		marked[int(id)] = true
+	if stage == CASE_CHECK:
+		for e_var in buildings.values(): # and the running rooms the inspector would find from this door
+			var e: Dictionary = e_var
+			if str(e.get("layer", "")) != "basement" or bool(e.get("paused", false)) or bool(_data.call("is_storage", str(e["type"]))):
+				continue
+			if Underworld.rect_gap(r, _rect(e)) <= radius:
+				marked[int(e["id"])] = true
+	var from: Vector3 = (sc["center"] as Vector3) + Vector3(0, 2.2, 0)
+	for id2 in marked.keys():
+		if not buildings.has(id2):
 			continue
-		if not search and (bool(e.get("paused", false)) or bool(_data.call("is_storage", str(e["type"])))):
-			continue
-		if Underworld.rect_gap(r, _rect(e)) > radius:
-			continue
-		var pin: Node3D = _risk_pin(_view.call("rect_center", _rect(e)))
+		var at: Vector3 = _view.call("rect_center", _rect(buildings[id2]))
+		var pin: Node3D = _risk_pin(at)
 		root.add_child(pin)
 		(sc["pins"] as Array).append(pin)
+		if (c.get("file", []) as Array).has(id2):
+			var thread: Node3D = _thread3d(from, at + Vector3(0, 2.2, 0))
+			root.add_child(thread)
+			(sc["pins"] as Array).append(thread)
+	if not stage_changed:
+		return
 	if sc["dressing"] != null:
 		(sc["dressing"] as Node).queue_free()
 	var dressing: Node3D = Node3D.new()
@@ -190,11 +218,25 @@ func _set_stage(sc: Dictionary, stage: int, buildings: Dictionary) -> void:
 		_cordon(dressing, r)
 		var spots: Array[Vector3] = _around(r, 4, 1.25)
 		for i in range(spots.size()):
-			dressing.add_child(_figure(spots[i], sc["center"], Color(0.1, 0.14, 0.3), true))
+			dressing.add_child(_person("officer", spots[i], sc["center"]))
+	elif watch: # the detective paces the pavement across the street, newspaper in hand
+		var door: Vector2i = sc["door"]
+		var base: Vector3 = _view.call("tile_to_world", Vector2(door)) if door.x >= 0 else (sc["center"] as Vector3)
+		var along: Vector3 = Vector3(1, 0, 0)
+		var out: Vector3 = (base - (sc["center"] as Vector3))
+		out.y = 0.0
+		if out.length_squared() > 0.01:
+			out = out.normalized()
+			along = Vector3(-out.z, 0, out.x)
+		var a: Vector3 = base + out * (TILE * 0.42) - along * TILE * 0.9
+		var b: Vector3 = base + out * (TILE * 0.42) + along * TILE * 0.9
+		var det: Node3D = _person("detective", a, b)
+		dressing.add_child(det)
+		_walkers.append({"node": det, "a": a, "b": b, "t": 0.0, "speed": 0.35, "mode": "pace", "crate": null, "wait": 0.0, "look": sc["center"]})
 	else:
 		var spot: Array[Vector3] = _around(r, 1, 0.9, int(sc["rot"]))
-		dressing.add_child(_figure(spot[0], sc["center"], Color(0.32, 0.25, 0.18), false))
-	var want_cars: int = 3 if search else 1
+		dressing.add_child(_person("inspector", spot[0], sc["center"]))
+	var want_cars: int = 3 if search else (0 if watch else 1)
 	var have: int = (sc["cars"] as Array).size()
 	for i in range(have, want_cars):
 		var car: Dictionary = _rush_car(sc, i, float(i - have) * 1.4)
@@ -261,19 +303,23 @@ func _start_raid(sc: Dictionary) -> void:
 	_cordon(root, sc["rect"])
 	var spots: Array[Vector3] = _around(sc["rect"], 5, 1.3)
 	for s in spots:
-		root.add_child(_figure(s, sc["center"], Color(0.1, 0.14, 0.3), true))
-	# Crates carried out to the parked cars, over and over while the raid lasts.
+		root.add_child(_person("officer", s, sc["center"]))
+	# Officers carry crates out to the parked cars, over and over while the raid lasts.
+	var door_spot: Array[Vector3] = _around(sc["rect"], 1, 0.5, int(sc["rot"]))
 	for car_var in sc["cars"]:
 		var car: Dictionary = car_var
 		car["siren"] = true
-		var crate: MeshInstance3D = _box(Vector3(0.38, 0.3, 0.38), Color(0.5, 0.34, 0.18))
-		crate.set_meta("from", (sc["center"] as Vector3) + Vector3(0, 0.6, 0))
-		crate.set_meta("to", (car["node"] as Node3D).position + Vector3(0, 0.6, 0))
-		crate.set_meta("phase", _rng.randf())
-		crate.add_to_group("police_crates")
-		root.add_child(crate)
+		for k in range(2):
+			var to: Vector3 = (car["node"] as Node3D).position + Vector3(0.5 * float(k) - 0.25, 0, 0.3)
+			var cop: Node3D = _person("officer", door_spot[0], to)
+			root.add_child(cop)
+			var crate: MeshInstance3D = _box(Vector3(0.2, 0.16, 0.16), Color(0.5, 0.34, 0.18))
+			crate.position = Vector3(0, 0.5, 0.12)
+			cop.add_child(crate)
+			_walkers.append({"node": cop, "a": door_spot[0], "b": to, "t": float(k) * 0.5, "speed": 0.45, "mode": "carry", "crate": crate, "wait": 0.0})
 	_raids.append({"root": root, "until": _time + RAID_SHOW_SEC, "cars": sc["cars"], "flash": flash})
-	(sc["ring"] as Node).reparent(root)
+	if sc["ring"] != null:
+		(sc["ring"] as Node).reparent(root)
 	(sc["root"] as Node).queue_free()
 
 
@@ -383,6 +429,7 @@ func _process(delta: float) -> void:
 			(((sc["ring"] as MeshInstance3D).mesh as PrimitiveMesh).material as StandardMaterial3D).albedo_color.a = pulse
 		for p in sc["pins"]:
 			(p as Node3D).get_child(0).scale = Vector3.ONE * (1.0 + 0.15 * sin(_time * 6.0))
+	_walk(delta)
 	for crate_var in get_tree().get_nodes_in_group("police_crates"):
 		var crate: Node3D = crate_var
 		if not is_ancestor_of(crate):
@@ -640,32 +687,114 @@ func _cordon(parent: Node3D, r: Rect2i) -> void:
 		parent.add_child(horse)
 
 
-# A standing figure: police (blue coat, cap) or the inspector (brown coat, hat), facing the building.
-func _figure(at: Vector3, look: Vector3, coat: Color, police: bool) -> Node3D:
-	var root: Node3D = Node3D.new()
+# A figure from assets/period/v2 (officer, detective, inspector: built in Blender, arms and legs named
+# "limb_*" so they can walk), standing at `at` and facing `look`.
+func _person(kind: String, at: Vector3, look: Vector3) -> Node3D:
+	var cfg: Dictionary = (_kit.get("visuals") as Dictionary).get("people", {})
+	if not _people.has(kind):
+		var path: String = str(cfg.get(kind, "res://assets/period/v2/%s.tscn" % kind))
+		_people[kind] = load(path) if ResourceLoader.exists(path) else null
+	var root: Node3D
+	if _people[kind] != null:
+		root = (_people[kind] as PackedScene).instantiate() as Node3D
+		root.scale = Vector3.ONE * float(cfg.get("scale", 1.0))
+	else:
+		root = Node3D.new()
+		var body: MeshInstance3D = _box(Vector3(0.24, 0.7, 0.16), Color(0.2, 0.25, 0.4))
+		body.position = Vector3(0, 0.35, 0)
+		root.add_child(body)
 	root.position = at
-	var body: MeshInstance3D = MeshInstance3D.new()
-	var cap: CapsuleMesh = CapsuleMesh.new()
-	cap.radius = 0.13
-	cap.height = 0.62
-	body.mesh = cap
-	body.material_override = _mat(coat)
-	body.position = Vector3(0, 0.31, 0)
-	root.add_child(body)
-	var head: MeshInstance3D = MeshInstance3D.new()
-	var sph: SphereMesh = SphereMesh.new()
-	sph.radius = 0.09
-	sph.height = 0.18
-	head.mesh = sph
-	head.material_override = _mat(Color(0.86, 0.68, 0.55))
-	head.position = Vector3(0, 0.71, 0)
-	root.add_child(head)
-	var hat: MeshInstance3D = _box(Vector3(0.2, 0.06, 0.2) if police else Vector3(0.24, 0.05, 0.24), Color(0.06, 0.08, 0.16) if police else Color(0.2, 0.15, 0.1))
-	hat.position = Vector3(0, 0.8, 0)
-	root.add_child(hat)
-	var flat: Vector3 = Vector3(look.x, at.y, look.z)
-	if flat.distance_to(at) > 0.01:
-		root.look_at_from_position(at, flat, Vector3.UP)
+	_face(root, look)
+	return root
+
+
+func _face(n: Node3D, look: Vector3) -> void:
+	var d: Vector3 = look - n.position
+	d.y = 0.0
+	if d.length_squared() > 0.0001:
+		n.rotation.y = atan2(d.x, d.z)
+
+
+# Walking figures: pacing detectives and officers carrying crates. Arms and legs swing with the step.
+func _walk(delta: float) -> void:
+	var gone: Array = []
+	for w_var in _walkers:
+		var w: Dictionary = w_var
+		if not is_instance_valid(w["node"]): # its scene ended: a freed node must not go into a typed var
+			gone.append(w)
+			continue
+		var n: Node3D = w["node"]
+		var a: Vector3 = w["a"]
+		var b: Vector3 = w["b"]
+		var moving: bool = true
+		if float(w["wait"]) > 0.0:
+			w["wait"] = float(w["wait"]) - delta
+			moving = false
+		else:
+			var span: float = maxf(0.1, a.distance_to(b))
+			var before: float = float(w["t"])
+			w["t"] = fmod(before + delta * float(w["speed"]) / span * TILE, 2.0)
+			var t: float = float(w["t"])
+			if (before < 1.0) != (t < 1.0) and str(w["mode"]) == "pace":
+				w["wait"] = 1.2 + _rng.randf() * 1.5 # stops, pretends to read the paper
+		var t2: float = float(w["t"])
+		var going: bool = t2 < 1.0
+		var f: float = t2 if going else 2.0 - t2
+		n.position = a.lerp(b, f)
+		if moving:
+			_face(n, b if going else a)
+		elif w.has("look"):
+			_face(n, w["look"])
+		var crate: Variant = w["crate"]
+		var carrying: bool = crate != null and going
+		if crate != null and is_instance_valid(crate):
+			(crate as Node3D).visible = carrying
+		var swing: float = sin(_time * 9.0) * 0.55 if moving else 0.0
+		for limb in n.get_children():
+			var nm: String = (limb as Node).name
+			if not nm.begins_with("limb_") or not (limb is Node3D):
+				continue
+			var side: float = 1.0 if nm.ends_with("_l") else -1.0
+			if nm.begins_with("limb_leg"):
+				(limb as Node3D).rotation.x = swing * side
+			elif carrying:
+				(limb as Node3D).rotation.x = -1.1
+			else:
+				(limb as Node3D).rotation.x = -swing * side * 0.8
+	for g in gone:
+		_walkers.erase(g)
+
+
+# Red thread between two points high over the street: what the case file ties to the address.
+func _thread3d(a: Vector3, b: Vector3) -> Node3D:
+	var root: Node3D = Node3D.new()
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.85, 0.08, 0.08)
+	var segs: int = 12
+	var sag: float = clampf(a.distance_to(b) * 0.08, 0.2, 1.6)
+	var prev: Vector3 = a
+	for k in range(1, segs + 1):
+		var t: float = float(k) / float(segs)
+		var p: Vector3 = a.lerp(b, t) - Vector3(0, sin(t * PI) * sag, 0)
+		var seg: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(0.05, 0.05, maxf(0.01, prev.distance_to(p)))
+		seg.mesh = bm
+		seg.material_override = m
+		seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(seg)
+		seg.look_at_from_position((prev + p) * 0.5, p, Vector3.UP if absf((p - prev).normalized().y) < 0.99 else Vector3.RIGHT)
+		prev = p
+	for end in [a, b]: # a pin at each end
+		var pin: MeshInstance3D = MeshInstance3D.new()
+		var sm: SphereMesh = SphereMesh.new()
+		sm.radius = 0.12
+		sm.height = 0.24
+		pin.mesh = sm
+		pin.material_override = m
+		pin.position = end
+		root.add_child(pin)
 	return root
 
 

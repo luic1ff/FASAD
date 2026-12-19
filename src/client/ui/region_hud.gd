@@ -9,6 +9,7 @@ const Regions = preload("res://src/sim/regions.gd")
 const GlyphScript = preload("res://src/client/ui/glyph.gd")
 const IconFactoryScript = preload("res://src/client/ui/icon_factory.gd")
 const StatsWindowScript = preload("res://src/client/ui/stats_window.gd")
+const CaseBoardScript = preload("res://src/client/ui/case_board.gd")
 
 const TEXT: Color = Color("#fff3df")
 const MUTED: Color = Color("#b8cac5")
@@ -187,6 +188,7 @@ var _dirty: Label
 var _heat_lbl: Label
 var _goal_lbl: Label
 var _cases_box: VBoxContainer
+var _board: Control # case_board.gd: «Красная нить»
 var _cases_key: String = ""
 var _cases_open: bool = false
 var _route_good: String = ""
@@ -195,7 +197,7 @@ const HEAT_SOURCES: Dictionary = {
 	"still": "самогонные аппараты и чаны", "sales": "продажи в подпольных барах", "trucks": "грузовики со спиртным",
 	"launder": "отмывание сверх меры", "crate": "подброшенный ящик",
 }
-const CASE_STAGES: Array[String] = ["тихо", "слухи", "проверка", "ордер на обыск"]
+const CASE_STAGES: Array[String] = ["тихо", "слухи", "проверка", "ордер", "слежка"]
 
 
 func setup(view: Node, hud: Node) -> void:
@@ -222,6 +224,9 @@ func setup(view: Node, hud: Node) -> void:
 	_stats = StatsWindowScript.new()
 	_root.add_child(_stats)
 	_stats.setup(self, _view, _net, _data)
+	_board = CaseBoardScript.new()
+	_root.add_child(_board)
+	_board.setup(self, _view, _data)
 	_toast = _label("", 19, GOLD) # kept for the found banner hint; messages go to the notes column
 	_toast.visible = false
 	_root.add_child(_toast)
@@ -1466,13 +1471,20 @@ func _event(ev: Dictionary) -> void:
 			show_toast("%s: пошли слухи, копы присматриваются. Сбавьте обороты." % str(p.get("district", "")), MID)
 		"case_dropped":
 			show_toast("%s: слухи утихли." % str(p.get("district", "")), GOOD)
+		"case_watch":
+			show_toast("%s: за «%s» следит детектив. Всё, что работает в %d кл., попадёт в его папку. Остановите цеха или переждите ночь." % [str(p.get("district", "")), _bname(str(p.get("building", ""))), _data.bal_i("watch_radius")], MID)
+			_cases_open = true
+		"case_watch_over":
+			show_toast("%s: детектив ушёл ни с чем." % str(p.get("district", "")), GOOD)
+		"case_check_found":
+			show_toast("%s: инспектор нашёл работающих цехов: %d. Улики растут — дело на доске." % [str(p.get("district", "")), int(p.get("rooms", 0))], BAD)
 		"case_check":
 			show_toast("%s: инспектор идёт с проверкой в «%s» — %d с. Остановите цеха рядом (%d кл.) или дайте взятку." % [str(p.get("district", "")), _bname(str(p.get("building", ""))), int(p.get("sec", 0)), _data.bal_i("check_radius")], BAD)
 			_cases_open = true
 		"case_check_clean":
 			show_toast("%s: проверка ничего не нашла." % str(p.get("district", "")), GOOD)
 		"case_search":
-			show_toast("%s: ордер на обыск «%s» — %d с! Всё подпольное в %d кл. найдут. Сожгите цеха или купите судью." % [str(p.get("district", "")), _bname(str(p.get("building", ""))), int(p.get("sec", 0)), _data.bal_i("search_radius")], BAD)
+			show_toast("%s: судья подписывает ордер на «%s» — %d с! Облава заберёт цеха из папки. Откройте дело: адвокат, судья, подставной или сожгите цеха." % [str(p.get("district", "")), _bname(str(p.get("building", ""))), int(p.get("sec", 0))], BAD)
 			_cases_open = true
 		"case_search_clean":
 			show_toast("%s: обыск ничего не нашёл." % str(p.get("district", "")), GOOD)
@@ -1482,6 +1494,10 @@ func _event(ev: Dictionary) -> void:
 			show_toast("Газеты: облава федералов в регионе %s." % str(p.get("district", "")), MUTED)
 		"bribed":
 			show_toast("%s: взятка $%d сработала, дело притормозили." % [str(p.get("district", "")), int(p.get("cost", 0))], GOOD)
+		"lawyer":
+			show_toast("%s: адвокат выиграл %d с." % [str(p.get("district", "")), int(p.get("sec", 0))], GOOD)
+		"scapegoat":
+			show_toast("%s: подставной взял вину на себя — «%s» закрыт, штраф $%d. Дело закрыто." % [str(p.get("district", "")), _bname(str(p.get("building", ""))), int(p.get("fine", 0))], MID)
 
 
 func _bname(type_id: String) -> String:
@@ -1509,6 +1525,7 @@ func _refresh_underworld(me: Dictionary, snap: Dictionary) -> void:
 		_goal_lbl.add_theme_color_override("font_color", GOOD if winner == int(_view.get("local_player_id")) else MUTED)
 	else:
 		_goal_lbl.text = "Свободная игра: цели нет"
+	_board.call("update_cases", cases, int(me.get("dirty", 0)), int(me.get("money", 0)))
 	var show: bool = (_cases_open or serious) and not cases.is_empty()
 	var key: String = str(show) + str(cases) + str(me.get("dirty", 0))
 	if key != _cases_key:
@@ -1523,7 +1540,7 @@ func _refresh_underworld(me: Dictionary, snap: Dictionary) -> void:
 	_notes.position.y = _left.get_rect().end.y + 8.0
 
 
-func _case_row(c: Dictionary, dirty: int) -> void:
+func _case_row(c: Dictionary, _dirty_cash: int) -> void:
 	var stage: int = clampi(int(c.get("stage", 0)), 0, CASE_STAGES.size() - 1)
 	var heat: float = float(c.get("heat", 0.0))
 	var head: HBoxContainer = HBoxContainer.new()
@@ -1535,7 +1552,7 @@ func _case_row(c: Dictionary, dirty: int) -> void:
 	bar.custom_minimum_size.x = 70
 	head.add_child(bar)
 	var st: String = CASE_STAGES[stage]
-	if stage >= 2:
+	if stage >= 2 and stage != 1:
 		st += " · %d с" % int(c.get("timer", 0))
 	head.add_child(_label("%d · %s" % [roundi(heat), st], 14, BAD if stage >= 2 else (MID if stage == 1 else MUTED)))
 	_cases_box.add_child(head)
@@ -1552,10 +1569,9 @@ func _case_row(c: Dictionary, dirty: int) -> void:
 		sl.custom_minimum_size.x = 250
 		_cases_box.add_child(sl)
 	if stage >= 2:
-		var cost: int = _data.bal_i("bribe_inspector") if stage == 2 else _data.bal_i("bribe_judge")
-		var who: String = "инспектору" if stage == 2 else "судье"
-		var btn: Button = _button("Взятка %s: $%d грязными" % [who, cost], func() -> void: _view.call("send", "bribe", {"district": int(c.get("district", -1))}), 14)
-		btn.disabled = dirty < cost
+		var files: int = (c.get("file", []) as Array).size()
+		var btn: Button = _button("Дело: улики %d · в папке цехов %d  →" % [roundi(float(c.get("evidence", 0.0))), files], func() -> void: _board.call("open", int(c.get("district", -1))), 14)
+		btn.tooltip_text = "Доска «Красная нить»: что копы знают и как выкрутиться"
 		_cases_box.add_child(btn)
 
 
@@ -1606,7 +1622,9 @@ func _process(delta: float) -> void:
 			var planning: bool = bool(_view.get("planning"))
 			text = "%s%s: %s" % ["Проект · " if planning else "", str(def.get("name", "")), ("нельзя — " + why) if why != "" else ("кликните, чтобы поставить проект (бесплатно)." if planning else "кликните, чтобы построить ($%d). R — повернуть, ПКМ — отмена." % cost)]
 		"road":
-			text = ("Дорога: " + ("нельзя — " + why if why != "" else "$%d. Зажмите ЛКМ и тяните." % cost))
+			var bricks: int = int(_view.get("hover_bricks"))
+			var tunnel: String = (" + кирпич %d со складов региона — туннель через горы" % bricks) if bricks > 0 else ""
+			text = ("Дорога: " + ("нельзя — " + why if why != "" else "$%d%s. Зажмите ЛКМ и тяните." % [cost, tunnel]))
 		"demolish":
 			text = "Сжечь: кликните по своему подпольному помещению. ПКМ — отмена." if bool(_view.get("underground")) else "Снос: кликните по своему зданию или дороге. ПКМ — отмена."
 		"dig":
@@ -2087,6 +2105,9 @@ func close_overlays() -> bool:
 	if _popup != null and _popup.visible:
 		_close_popup()
 		_refresh_cards()
+		return true
+	if _board.visible:
+		_board.close()
 		return true
 	if _stats.visible:
 		_stats.close()

@@ -181,8 +181,6 @@ static func found_reason(map: CityMapScript, data: GameDataScript, halls: Array,
 static func road_tile_reason(map: CityMapScript, t: Vector2i) -> String:
 	if not map.in_bounds(t) or map.terrain_at(t) == CityMapScript.SEA:
 		return "дорогу в море не проложить"
-	if map.is_mountain(t):
-		return "через горы дорогу не проложить"
 	if map.is_road(t):
 		return "здесь уже дорога"
 	return ""
@@ -207,7 +205,14 @@ static func road_path(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 
 
 static func road_tile_cost(data: GameDataScript, map: CityMapScript, t: Vector2i) -> int:
+	if map.is_mountain(t):
+		return data.reg_i("tunnel_cost")
 	return data.reg_i("bridge_cost") if map.terrain_at(t) == CityMapScript.RIVER else data.reg_i("road_cost")
+
+
+# Bricks a road tile takes: only tunnels through mountains need them.
+static func road_tile_bricks(data: GameDataScript, map: CityMapScript, t: Vector2i) -> int:
+	return data.reg_i("tunnel_bricks") if map.is_mountain(t) else 0
 
 
 # ---------------------------------------------------------------- storehouses of a region
