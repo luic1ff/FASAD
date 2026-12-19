@@ -700,24 +700,27 @@ func _storage() -> void:
 
 
 func _routes() -> void:
-	var names: Array = (_view.get("map") as Object).get("district_names")
-	var region: int = int(_hall_row(_hall).get("region", -1))
 	var any: bool = false
 	for r in (_view.call("my_player") as Dictionary).get("routes", []):
-		if (_good != "" and str(r["good"]) != _good) or (_hall >= 0 and int(r["src_region"]) != region and int(r["dst_region"]) != region):
+		var goods: Array = []
+		for s in r["stops"]:
+			for item in s["load"]:
+				goods.append(str(item[0]))
+		if _good != "" and not goods.has(_good):
 			continue
 		any = true
-		var row: PanelContainer = _row(false, _fly.bind(Vector2i(int(r["dx"]), int(r["dy"]))))
+		var row: PanelContainer = _row(false, func() -> void: _hud.call("open_routes"))
 		var h: HBoxContainer = row.get_child(0)
-		h.add_child(_hud.call("_good_glyph", str(r["good"]), 22.0))
-		var l: Label = _label("%s → %s" % [str(names[int(r["src_region"])]), str(names[int(r["dst_region"])])], 15)
+		for g in goods:
+			h.add_child(_hud.call("_good_glyph", g, 22.0))
+		var l: Label = _label(str(r["name"]), 15)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.clip_text = true
 		h.add_child(l)
-		h.add_child(_fill_bar("%d / %d" % [int(r["have"]), int(r["target"])], float(r["have"]), float(r["target"]), 96.0, false))
+		h.add_child(_label("грузовиков: %d" % (r["trucks"] as Array).size(), 14, MUTED))
 		_side.add_child(row)
 	if not any:
-		_side.add_child(_note("Маршрутов нет. Выберите склад и добавьте в его карточке маршрут в другой город."))
+		_side.add_child(_note("Маршрутов нет. Создайте их в окне «Маршруты» (T)."))
 
 
 func _trade() -> void:

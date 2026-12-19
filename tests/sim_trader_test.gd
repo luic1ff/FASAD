@@ -164,3 +164,47 @@ func _trade() -> void:
 	_ok("truck_back", {"truck": t.id})
 	_check(not t.manual and t.is_idle(), "the town has its truck back")
 	_check(_state.stat_last_minute(0, "trade") >= 0.0, "sales are counted")
+	_routes(t, hall, p)
+
+
+func _route(args: Dictionary, id: int = -1) -> Dictionary:
+	return _cmd("route_save", {"route": id, "data": JSON.stringify(args)})
+
+
+# The same trip on its own: boards out, steel back, again and again.
+func _routes(t: WorldStateScript.TruckState, hall: WorldStateScript.BuildingState, p: WorldStateScript.PlayerState) -> void:
+	var town: Dictionary = {"kind": "town", "at": hall.id, "keep": 10, "load": [["wood", 20]], "unload": ["steel"]}
+	var shop: Dictionary = {"kind": "trader", "at": 0, "load": [["steel", 5]], "unload": ["wood"]}
+	for bad in [[town, town], [town], [town, {"kind": "trader", "at": 9, "load": [], "unload": ["wood"]}],
+			[town, {"kind": "trader", "at": 0, "load": [], "unload": []}], [{"kind": "town", "at": hall.id, "load": [], "unload": []}, {"kind": "trader", "at": 0, "load": [], "unload": []}],
+			[{"kind": "town", "at": hall.id, "load": [["moonshine", 5]], "unload": []}, shop]]:
+		_check(not bool(_route({"stops": bad, "trucks": []})["ok"]), "refused: %s" % [bad])
+	_check(not bool(_cmd("route_save", {"route": -1, "data": "[1,"})["ok"]), "broken text refused")
+	var res: Dictionary = _route({"name": "К купцу", "stops": [town, shop], "trucks": [t.id, 999999]})
+	_check(bool(res["ok"]), "route saved: %s" % res)
+	var id: int = int(res.get("route", -1))
+	_check(t.manual and t.route == id, "the truck is on the route")
+	hall.stock["wood"] = 50
+	hall.stock["steel"] = 0
+	var money: int = p.money
+	for _i in range(_state.data.tick_rate * 150):
+		TickEngine.tick(_state)
+	_check(hall.stock_of("wood") == 10, "the town keeps its 10 boards: %d" % hall.stock_of("wood"))
+	_check(hall.stock_of("steel") >= 5, "steel came back: %d" % hall.stock_of("steel"))
+	_check(int(p.routes[0]["earned"]) != 0 and p.money != money, "the route counts its money: %d" % int(p.routes[0]["earned"]))
+	# Rivals see nothing of it; a saved match goes on.
+	_check(not str(Snapshot.build_snapshot(_state, 1)).contains("К купцу"), "a rival does not see the route")
+	_check((Snapshot.build_snapshot(_state, 0)["players"][0]["routes"][0]["trucks"] as Array).size() == 1, "the owner sees its truck")
+	_check(not bool(_cmd("route_delete", {"route": id}, 1)["ok"]), "a rival cannot delete it")
+	var again: WorldStateScript = SaveGame.load_world(SaveGame.save(_state))
+	_check(again.players[0].routes.size() == 1 and (again.trucks[t.id] as WorldStateScript.TruckState).route == id, "the route is saved")
+	# Pause holds it at the next stop; an order by hand takes the truck off; deleting frees the rest.
+	_cmd("route_pause", {"route": id, "on": 1})
+	for _j in range(_state.data.tick_rate * 60):
+		TickEngine.tick(_state)
+	_check(t.phase == "" and t.route_issue == "paused", "paused: %s" % t.route_issue)
+	_cmd("route_pause", {"route": id, "on": 0})
+	_check(bool(_cmd("truck_go", {"truck": t.id, "x": hall.tile.x, "y": hall.tile.y})["ok"]) and t.route == -1, "an order by hand takes it off the route")
+	_route({"name": "К купцу", "stops": [town, shop], "trucks": [t.id]}, id)
+	_check(p.routes.size() == 1 and t.route == id, "changed, not doubled")
+	_check(bool(_cmd("route_delete", {"route": id})["ok"]) and p.routes.is_empty() and t.route == -1, "deleted")

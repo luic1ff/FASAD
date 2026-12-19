@@ -1622,6 +1622,9 @@ func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo:
 		return
 	var key: Key = event.keycode
+	var typing: Control = get_viewport().gui_get_focus_owner()
+	if typing is LineEdit and typing.is_visible_in_tree() and key != KEY_ESCAPE: # a name is being typed, not a hotkey
+		return
 	if _menu_panel.visible:
 		if key == KEY_ESCAPE:
 			_menu_panel.back()

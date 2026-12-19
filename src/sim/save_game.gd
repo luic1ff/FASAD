@@ -93,6 +93,10 @@ static func load_world(bytes: PackedByteArray) -> WorldStateScript:
 		var b: WorldStateScript.BuildingState = WorldStateScript.BuildingState.new()
 		_restore(b, f)
 		state.buildings[b.id] = b
+	for p2 in state.players: # routes saved before they had stops
+		for i2 in range(p2.routes.size() - 1, -1, -1):
+			if not p2.routes[i2].has("stops"):
+				p2.routes.remove_at(i2)
 	state.trucks.clear()
 	for f in doc.get("trucks", []):
 		var t: WorldStateScript.TruckState = WorldStateScript.TruckState.new()

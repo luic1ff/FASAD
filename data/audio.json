@@ -323,6 +323,24 @@
       "bus": "SFX",
       "cooldown": 0.16
     },
+    "command.route_save": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.route_delete": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.route_pause": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
     "command.truck_cargo": {
       "pool": "tools",
       "db": -14,

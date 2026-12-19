@@ -89,8 +89,10 @@
     "goods": {"wood": 5, "brick": 9, "bread": 6, "clothes": 10, "canned": 11, "coal": 7, "steel": 16, "glass": 14, "concrete": 12, "corn": 3},
     "max": 1.6, "min": 0.35, "start": 1.0, "drop_per_unit": 0.006, "recover_per_min": 0.05, "sell_per_sec": 1, "buy_per_sec": 1, "buy_markup": 1.5
   },
-  "_routes": "A route: a truck carries a good from one of your storehouses to another while the destination holds fewer than its target.",
-  "routes_max": 8,
+  "_routes": "Trade routes between two stops (your towns, the trader). A truck that is not fully loaded waits up to route_wait_sec seconds at a stop.",
+  "routes_max": 12,
+  "route_trucks_max": 6,
+  "route_wait_sec": 12,
   "_crate": "Plant a crate: dirty money only, cooldown per player. The victim's heat in that region rises by heat; nobody learns who did it.",
   "crate": {"cost": 300, "cooldown_sec": 240, "heat": 40},
   "_goal": "Goal of an MVP match: the first player with a town hall of hall_level and money clean dollars wins (the game goes on).",

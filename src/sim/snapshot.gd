@@ -10,6 +10,7 @@ const WorldStateScript = preload("res://src/sim/world_state.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Regions = preload("res://src/sim/regions.gd")
 const Trader = preload("res://src/sim/trader.gd")
+const Routes = preload("res://src/sim/routes.gd")
 const RegionsTrade = preload("res://src/sim/regions_trade.gd")
 
 # Keys allowed in another player's entries. Anything else is a fog-of-war leak.
@@ -187,6 +188,8 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			e["phase"] = t.phase
 			e["good"] = t.good
 			e["cargo"] = t.cargo
+			if t.route >= 0:
+				e["route"] = t.route
 			if t.manual:
 				e["slots"] = t.slots.duplicate(true)
 				var stop: Dictionary = Trader.stop_of(state, t)
@@ -231,11 +234,12 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	e["has_town"] = p.hq_id >= 0
 	var routes: Array = []
 	for r in p.routes:
-		var src: WorldStateScript.BuildingState = state.buildings.get(int(r["src"]), null)
-		var dst: WorldStateScript.BuildingState = state.buildings.get(int(r["dst"]), null)
-		if src == null or dst == null:
-			continue
-		routes.append({"src": src.id, "dst": dst.id, "sx": src.tile.x, "sy": src.tile.y, "dx": dst.tile.x, "dy": dst.tile.y, "src_region": src.district, "dst_region": dst.district, "good": r["good"], "target": r["target"], "have": dst.stock_of(str(r["good"])), "issue": str(r.get("issue", ""))})
+		var row: Dictionary = r.duplicate(true)
+		var on: Array = []
+		for t in Routes.trucks_on(state, p.player_id, int(r["id"])):
+			on.append([t.id, t.route_issue, t.route_stop])
+		row["trucks"] = on
+		routes.append(row)
 	e["routes"] = routes
 	e["routes_max"] = state.data.reg_i("routes_max")
 	e["crate_sec"] = maxi(0, ceili(float(p.crate_ready_tick - state.tick_number) / float(state.data.tick_rate)))

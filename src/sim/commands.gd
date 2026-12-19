@@ -4,6 +4,7 @@ extends RefCounted
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const Underworld = preload("res://src/sim/underworld.gd")
 const Trader = preload("res://src/sim/trader.gd")
+const Routes = preload("res://src/sim/routes.gd")
 const Regions = preload("res://src/sim/regions.gd")
 
 
@@ -45,7 +46,7 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 		"buy_truck":
 			return _cmd_buy_truck(state, pid)
 		"truck_go":
-			return Trader.go(state, pid, _int_arg(cmd, "truck", -1), _tile_arg(cmd)) if state.is_regions() else _no("только в режиме «Регионы»")
+			return _cmd_truck_go(state, pid, cmd)
 		"truck_cargo":
 			return Trader.cargo(state, pid, _int_arg(cmd, "truck", -1), _str_arg(cmd, "good"), clampi(_int_arg(cmd, "n", 0), -999, 999))
 		"truck_back":
@@ -66,12 +67,27 @@ static func apply_command(state: WorldStateScript, cmd: Dictionary) -> Dictionar
 			return _cmd_realize_blueprints(state, pid, cmd)
 		"set_trade":
 			return _cmd_set_trade(state, pid, cmd)
-		"set_route":
-			return _cmd_set_route(state, pid, cmd)
+		"route_save":
+			return Routes.save(state, pid, _int_arg(cmd, "route", -1), _str_arg(cmd, "data")) if state.is_regions() else _no("только в режиме «Регионы»")
+		"route_delete":
+			return Routes.delete(state, pid, _int_arg(cmd, "route", -1))
+		"route_pause":
+			return Routes.pause(state, pid, _int_arg(cmd, "route", -1), _int_arg(cmd, "on", 0) == 1)
 		"plant_crate":
 			return _cmd_plant_crate(state, pid, cmd)
 		_:
 			return _no("unknown action")
+
+
+# An order by hand also takes the truck off its trade route.
+static func _cmd_truck_go(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
+	if not state.is_regions():
+		return _no("только в режиме «Регионы»")
+	var id: int = _int_arg(cmd, "truck", -1)
+	var res: Dictionary = Trader.go(state, pid, id, _tile_arg(cmd))
+	if bool(res["ok"]):
+		(state.trucks[id] as WorldStateScript.TruckState).route = -1
+	return res
 
 
 static func _no(reason: String) -> Dictionary:
@@ -796,40 +812,6 @@ static func _cmd_set_trade(state: WorldStateScript, pid: int, cmd: Dictionary) -
 		b.trade_buy[good] = mini(keep, 9999)
 	elif keep >= 0: # sell what lies above `keep`
 		b.trade[good] = mini(keep, 9999)
-	return {"ok": true}
-
-
-# «Регионы»: a standing route from one of your storehouses (x, y) to another (x2, y2): trucks keep the
-# destination at `target` units of `good`. target <= 0 removes the route.
-static func _cmd_set_route(state: WorldStateScript, pid: int, cmd: Dictionary) -> Dictionary:
-	if not state.is_regions():
-		return _no("маршруты есть только в «Регионах»")
-	var src: WorldStateScript.BuildingState = _own_building_at(state, pid, cmd)
-	var dst: WorldStateScript.BuildingState = state.building_at(Vector2i(_int_arg(cmd, "x2", -1), _int_arg(cmd, "y2", -1)))
-	if src == null or dst == null or dst.owner != pid or src.id == dst.id:
-		return _no("маршрут идёт между двумя вашими складами")
-	if not bool(state.data.building_def(src.type_id).get("storage_all", false)) or not bool(state.data.building_def(dst.type_id).get("storage_all", false)):
-		return _no("маршрут идёт между двумя вашими складами")
-	var good: String = _str_arg(cmd, "good")
-	if not state.data.goods.has(good) or state.data.is_illegal(good):
-		return _no("такой товар не возят")
-	if src.pool >= 0 and src.pool == dst.pool and _int_arg(cmd, "target", 0) > 0:
-		return _no("у них уже общее хранилище: маршрут нужен только между регионами")
-	var target: int = mini(_int_arg(cmd, "target", 0), state.capacity(dst))
-	var p: WorldStateScript.PlayerState = state.players[pid]
-	for i in range(p.routes.size()):
-		var r: Dictionary = p.routes[i]
-		if int(r["src"]) == src.id and int(r["dst"]) == dst.id and str(r["good"]) == good:
-			if target <= 0:
-				p.routes.remove_at(i)
-			else:
-				r["target"] = target
-			return {"ok": true}
-	if target <= 0:
-		return _no("такого маршрута нет")
-	if p.routes.size() >= state.data.reg_i("routes_max"):
-		return _no("не больше %d маршрутов" % state.data.reg_i("routes_max"))
-	p.routes.append({"src": src.id, "dst": dst.id, "good": good, "target": target, "issue": ""})
 	return {"ok": true}
 
 

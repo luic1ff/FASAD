@@ -36,7 +36,7 @@ class PlayerState:
 	var workforce_used: PackedInt32Array = PackedInt32Array()
 	var tax_debt: float = 0.0
 	var riot_event_tick: int = -100000
-	# «Регионы» MVP: truck routes between your storehouses ({src, dst, good, target}), the next tick a crate
+	# «Регионы» MVP: trade routes (routes.gd), the next tick a crate
 	# may be planted, and whether this player reached the match goal.
 	var routes: Array[Dictionary] = []
 	var crate_ready_tick: int = 0
@@ -127,6 +127,10 @@ class TruckState:
 	var cargo: int = 0 # actually loaded
 	var manual: bool = false # driven by the player (trader.gd): the dispatcher leaves it alone
 	var slots: Array = [] # manual: two of [good, units]
+	var route: int = -1 # id of the trade route it works on (routes.gd)
+	var route_stop: int = 0 # the stop it is at or going to
+	var route_wait: int = 0 # seconds spent at the stop
+	var route_issue: String = "" # why it stands: "no_road", "gone", "loading", "empty", "paused"
 
 	func is_idle() -> bool:
 		return phase == ""

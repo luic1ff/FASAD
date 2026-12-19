@@ -22,6 +22,7 @@ const STATS_MAX_BYTES: int = 8 * 1024 * 1024
 
 # Whitelist of intent actions and the payload keys each may carry (value = expected type).
 const OPTIONAL_INTENT_KEYS: Array[String] = ["rot", "x2", "y2", "all", "blueprint", "buy"] # missing = server picks
+const ROUTE_TEXT_MAX: int = 1500 # a trade route as JSON; every other text is an id
 const INTENT_SCHEMA: Dictionary = {
 	"build": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "rot": TYPE_INT, "blueprint": TYPE_INT},
 	"build_area": {"building_id": TYPE_STRING, "x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "rot": TYPE_INT, "blueprint": TYPE_INT},
@@ -50,7 +51,9 @@ const INTENT_SCHEMA: Dictionary = {
 	"move_building": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "rot": TYPE_INT},
 	"realize_blueprints": {"x": TYPE_INT, "y": TYPE_INT, "all": TYPE_INT},
 	"set_trade": {"x": TYPE_INT, "y": TYPE_INT, "good": TYPE_STRING, "keep": TYPE_INT, "buy": TYPE_INT},
-	"set_route": {"x": TYPE_INT, "y": TYPE_INT, "x2": TYPE_INT, "y2": TYPE_INT, "good": TYPE_STRING, "target": TYPE_INT},
+	"route_save": {"route": TYPE_INT, "data": TYPE_STRING},
+	"route_delete": {"route": TYPE_INT},
+	"route_pause": {"route": TYPE_INT, "on": TYPE_INT},
 	"plant_crate": {"x": TYPE_INT, "y": TYPE_INT},
 }
 
@@ -547,7 +550,7 @@ static func _sanitize_intent(cmd_type: String, payload: Dictionary) -> Dictionar
 			if typeof(value) != TYPE_STRING and typeof(value) != TYPE_STRING_NAME:
 				return {}
 			var s: String = str(value)
-			if s.length() > 32:
+			if s.length() > (ROUTE_TEXT_MAX if key == "data" else 32):
 				return {}
 			cmd[key] = s
 	return cmd

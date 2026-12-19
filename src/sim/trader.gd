@@ -72,7 +72,7 @@ static func _truck(state: WorldStateScript, pid: int, id: int) -> WorldStateScri
 
 
 # Drops what the dispatcher gave the truck; goods already on board go into the first slot.
-static func _take_over(state: WorldStateScript, t: WorldStateScript.TruckState) -> void:
+static func take_over(state: WorldStateScript, t: WorldStateScript.TruckState) -> void:
 	if not t.manual:
 		t.slots = []
 		for _i in range(SLOTS):
@@ -124,7 +124,7 @@ static func go(state: WorldStateScript, pid: int, id: int, target: Vector2i) -> 
 			return _no("к купцу нет дороги: проложите её до поселения" if i >= 0 else "туда нет дороги")
 	elif not state.map.same_network(goal, t.tile):
 		return _no("туда нет дороги")
-	_take_over(state, t)
+	take_over(state, t)
 	if goal != t.tile:
 		t.path = state.map.find_path(t.tile, goal)
 		if not t.path.is_empty():
@@ -140,7 +140,8 @@ static func hand_back(state: WorldStateScript, pid: int, id: int) -> Dictionary:
 	for s in t.slots:
 		if int(s[1]) > 0:
 			return _no("сначала разгрузите грузовик")
-	_take_over(state, t)
+	take_over(state, t)
+	t.route = -1
 	t.slots = []
 	t.manual = false
 	return {"ok": true}

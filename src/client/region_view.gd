@@ -1621,7 +1621,7 @@ func _update_hover(mouse: Vector2) -> void:
 		return
 	hovered_tile = tile
 	_hover_point = origin + dir * t
-	_hover_box.visible = mode in ["select", "demolish", "road", "copy", "upgrade", "crate", "route"] or (mode == "move" and move_id < 0)
+	_hover_box.visible = mode in ["select", "demolish", "road", "copy", "upgrade", "crate"] or (mode == "move" and move_id < 0)
 	_hover_box.position = tile_to_world(Vector2(tile)) + Vector3(0, pick_y() + 0.08, 0)
 	hover_block_reason = ""
 	hover_cost = 0
@@ -1643,14 +1643,6 @@ func _update_hover(mouse: Vector2) -> void:
 					hover_block_reason = "следующий ящик через %d с" % int(me2.get("crate_sec", 0))
 				elif int(me2.get("dirty", 0)) < int(cfg.get("cost", 300)):
 					hover_block_reason = "нужно $%d грязными" % int(cfg.get("cost", 300))
-		"route":
-			var rb: Dictionary = building_at(tile)
-			if rb.is_empty() or int(rb["owner"]) != local_player_id or not bool(data.building_def(str(rb["type"])).get("storage_all", false)):
-				hover_block_reason = "кликните по своей ратуше или мини-ратуше в другом регионе"
-			elif int(rb.get("pool", -1)) == int((_buildings_by_id.get(route_src, {}) as Dictionary).get("pool", -2)):
-				hover_block_reason = "у них уже общее хранилище"
-			elif int(rb["id"]) == route_src:
-				hover_block_reason = "это склад, откуда везут"
 		"build", "found":
 			var type_id: String = build_type
 			var rot: int = build_rot
@@ -1996,14 +1988,6 @@ func _on_left_click() -> void:
 				var cb3: Dictionary = building_at(hovered_tile)
 				_send("plant_crate", {"x": int(cb3["x"]), "y": int(cb3["y"])})
 				set_mode("select", "")
-		"route":
-			if hover_block_reason == "":
-				var src: Dictionary = _buildings_by_id.get(route_src, {})
-				var dst: Dictionary = building_at(hovered_tile)
-				if not src.is_empty():
-					_send("set_route", {"x": int(src["x"]), "y": int(src["y"]), "x2": int(dst["x"]), "y2": int(dst["y"]), "good": route_good, "target": route_target})
-				set_mode("select", "")
-				select_tile(Vector2i(int(dst["x"]), int(dst["y"])))
 		"move":
 			if hover_block_reason != "":
 				return
@@ -2615,9 +2599,6 @@ func _status_word(status: String, e: Dictionary) -> String:
 # ---------------------------------------------------------------- underground: tunnels and rooms
 
 var underground: bool = false
-var route_src: int = -1 # "route": the storehouse the goods leave from
-var route_good: String = ""
-var route_target: int = 20
 var dig_preview_cost: int = 0
 var _under: UndergroundScript = null
 var _police: PoliceScript = null
@@ -2792,14 +2773,6 @@ func under_block_reason(type_id: String, anchor: Vector2i, rot: int) -> String:
 	if int(me.get("money", 0)) + int(me.get("dirty", 0)) < roundi(float(data.building_def(type_id).get("cost", 0))):
 		return "не хватает денег"
 	return ""
-
-
-# "route": pick the destination storehouse for `good` from the storehouse `src_id`.
-func start_route(src_id: int, good: String, target: int) -> void:
-	set_mode("route", "")
-	route_src = src_id
-	route_good = good
-	route_target = target
 
 
 func building_by_id(id: int) -> Dictionary:

@@ -279,12 +279,8 @@ func _initialize() -> void:
 		_fail("a glut should lower the trader's price for the rival too: %d -> %d (factor %.2f)" % [price0, price1, float(_state.market["wood"])])
 		return
 
-	# Hall and warehouse of one town share their stock: no route between them (see sim_regions_town_test).
 	var wh: WorldStateScript.BuildingState = _build(0, "warehouse", home + Vector2i(-10, 5))
 	if wh == null:
-		return
-	if bool(_cmd(0, "set_route", {"x": hall.tile.x, "y": hall.tile.y, "x2": wh.tile.x, "y2": wh.tile.y, "good": "bread", "target": 12}).get("ok", false)):
-		_fail("a route inside one shared stock")
 		return
 
 	# A crate in a rival's building: dirty money, heat for the victim, no name, a cooldown.

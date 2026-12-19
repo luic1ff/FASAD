@@ -292,7 +292,9 @@ func _second_region(p: WorldStateScript.PlayerState, hall: WorldStateScript.Buil
 	for _i in range(4):
 		_state.add_truck(0)
 	p.money = 100000
-	_ok("set_route", {"x": hall.tile.x, "y": hall.tile.y, "x2": mini.tile.x, "y2": mini.tile.y, "good": "wood", "target": 16})
+	var spare: int = int(_state.trucks.keys()[_state.trucks.size() - 1])
+	var stops: Array = [{"kind": "town", "at": hall.id, "keep": 5, "load": [["wood", 20]], "unload": []}, {"kind": "town", "at": mini.id, "load": [], "unload": ["wood"]}]
+	_ok("route_save", {"route": -1, "data": JSON.stringify({"name": "Доски", "trucks": [spare], "stops": stops})})
 	_run(240)
 	_check(mini.stock_of("wood") >= 12, "the route brings boards to the other region: %d" % mini.stock_of("wood"))
 

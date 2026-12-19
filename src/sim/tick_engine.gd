@@ -10,6 +10,7 @@ const Society = preload("res://src/sim/society.gd")
 const Population = preload("res://src/sim/population.gd")
 const Underworld = preload("res://src/sim/underworld.gd")
 const Regions = preload("res://src/sim/regions.gd")
+const Routes = preload("res://src/sim/routes.gd")
 const RegionsStats = preload("res://src/sim/regions_stats.gd")
 
 
@@ -27,6 +28,7 @@ static func tick(state: WorldStateScript) -> void:
 	if state.tick_number % state.data.tick_rate == 0:
 		if state.is_regions():
 			Regions.update(state)
+			Routes.update(state)
 			RegionsStats.update(state)
 		else:
 			Society.update(state)

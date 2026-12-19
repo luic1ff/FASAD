@@ -7,6 +7,7 @@ extends CanvasLayer
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const Regions = preload("res://src/sim/regions.gd")
 const TraderScript = preload("res://src/sim/trader.gd")
+const RoutesWindowScript = preload("res://src/client/ui/routes_window.gd")
 const TutorialScript = preload("res://src/client/ui/tutorial.gd")
 const GlyphScript = preload("res://src/client/ui/glyph.gd")
 const IconFactoryScript = preload("res://src/client/ui/icon_factory.gd")
@@ -40,6 +41,8 @@ class WorldMap:
 	var names: bool = false
 	var hover_region: int = -1
 	var font: Font = null
+	var marks: Array = [] # routes screen: {"tile", "text", "town", "order"} (order 1, 2 = a chosen stop)
+	var links: Array = [] # [tile, tile]
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
@@ -84,7 +87,7 @@ class WorldMap:
 			if int(h["owner"]) == me:
 				draw_arc(c, float(h["r_in"]) * k, 0, TAU, 32, Color(1, 0.85, 0.45, 0.9), 1.2)
 			draw_circle(c, maxf(2.5, 2.0 * k), col)
-		for tc in map.get("traders"): # the neutral trader: a gold diamond
+		for tc in (map.get("traders") if marks.is_empty() else []): # the neutral trader: a gold diamond
 			var at: Vector2 = _to_screen(r, Vector2(tc))
 			var s: float = 7.0 if names else 4.5
 			draw_colored_polygon(PackedVector2Array([at + Vector2(0, -s - 1.5), at + Vector2(s + 1.5, 0), at + Vector2(0, s + 1.5), at + Vector2(-s - 1.5, 0)]), Color(0, 0, 0, 0.75))
@@ -93,7 +96,8 @@ class WorldMap:
 				draw_string_outline(font, at + Vector2(10, 5), "Купец", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, Color(0, 0, 0, 0.8))
 				draw_string(font, at + Vector2(10, 5), "Купец", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#f3cf87"))
 		var cam: Vector2 = _to_screen(r, view.call("camera_tile"))
-		draw_arc(cam, 7.0, 0, TAU, 20, Color.WHITE, 2.0)
+		if marks.is_empty():
+			draw_arc(cam, 7.0, 0, TAU, 20, Color.WHITE, 2.0)
 		if names and font != null:
 			var centers: Array = map.get("district_centers")
 			var labels: Array = map.get("district_names")
@@ -109,6 +113,24 @@ class WorldMap:
 				var col2: Color = Color("#f3cf87") if i == hover_region else Color(1, 0.95, 0.85, 0.85)
 				draw_string_outline(font, p - Vector2(w * 0.5, -5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.8))
 				draw_string(font, p - Vector2(w * 0.5, -5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, col2)
+
+		for l in links:
+			var a: Vector2 = _to_screen(r, Vector2(l[0]))
+			var b: Vector2 = _to_screen(r, Vector2(l[1]))
+			draw_line(a, b, Color(0, 0, 0, 0.6), 6.0, true)
+			draw_dashed_line(a, b, Color("#f3cf87"), 3.0, 10.0, true, true)
+		for m in marks:
+			var at2: Vector2 = _to_screen(r, Vector2(m["tile"]))
+			var chosen: bool = int(m["order"]) > 0
+			draw_circle(at2, 15.0 if chosen else 12.0, Color("#0c1c20"))
+			draw_circle(at2, 12.0 if chosen else 9.0, Color("#f3cf87") if chosen else (Color("#7fd69a") if bool(m["town"]) else Color("#e0b04a")))
+			draw_arc(at2, 15.0 if chosen else 12.0, 0, TAU, 28, Color("#fff1d5"), 2.0, true)
+			if font != null:
+				if chosen:
+					draw_string(font, at2 + Vector2(-5, 6), str(m["order"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#0c1c20"))
+				var name: String = str(m["text"])
+				draw_string_outline(font, at2 + Vector2(19, 6), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 5, Color(0, 0, 0, 0.85))
+				draw_string(font, at2 + Vector2(19, 6), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color("#fff1d5"))
 
 	func _gui_input(event: InputEvent) -> void:
 		var r: Rect2 = _fit()
@@ -191,6 +213,7 @@ var _cards_unlocked: int = -1
 var _locked_note: Label
 var _asked_start: bool = false
 var _stats: StatsWindowScript
+var _routes_win: RoutesWindowScript
 # «Регионы» MVP: dirty money, heat and police cases, the match goal (left panel).
 var _left: PanelContainer
 var _dirty: Label
@@ -201,8 +224,6 @@ var _cases_box: VBoxContainer
 var _board: Control # case_board.gd: «Красная нить»
 var _cases_key: String = ""
 var _cases_open: bool = false
-var _route_good: String = ""
-var _route_target: int = 20
 const HEAT_SOURCES: Dictionary = {
 	"still": "самогонные аппараты и чаны", "sales": "продажи в подпольных барах", "trucks": "грузовики со спиртным",
 	"launder": "отмывание сверх меры", "crate": "подброшенный ящик",
@@ -234,6 +255,9 @@ func setup(view: Node, hud: Node) -> void:
 	_stats = StatsWindowScript.new()
 	_root.add_child(_stats)
 	_stats.setup(self, _view, _net, _data)
+	_routes_win = RoutesWindowScript.new()
+	_root.add_child(_routes_win)
+	_routes_win.setup(self, _view, _net, _data)
 	_board = CaseBoardScript.new()
 	_root.add_child(_board)
 	_board.setup(self, _view, _data)
@@ -465,6 +489,7 @@ func _build_top() -> void:
 		_speed_btns[sp] = b
 	rrow.add_child(_button("Отчёт", func() -> void:
 		open_stats(_focus_region()), 14))
+	rrow.add_child(_button("Маршруты", open_routes, 14))
 	rrow.add_child(_button("Карта", func() -> void: toggle_map(not _map_panel.visible), 14))
 	rrow.add_child(_button("Меню", func() -> void: _hud.call("_show_menu", true), 14))
 
@@ -859,7 +884,7 @@ func _rebuild_cards() -> void:
 	_tier_tab = clampi(_tier_tab, 0, unlocked - 1)
 	_close_popup()
 	if _bar_mode == "transport":
-		_order.append_array(["truck", "trucks", "train", "ship"])
+		_order.append_array(["truck", "trucks", "routes", "train", "ship"])
 	elif _bar_mode == "mine":
 		_order.append("dig")
 		_order.append_array(_data.under_rooms())
@@ -1038,6 +1063,10 @@ func _card(key: String, index: int) -> Button:
 			tr.texture = _icons.icon("truck")
 			name = "Грузовик"
 			price.add_child(_label("$%d" % _data.bal_i("truck_cost"), 13, GOLD))
+		"routes":
+			tr.texture = GlyphScript.icon_texture("res://assets/icons/ui_map.svg")
+			name = "Маршруты"
+			price.add_child(_label("T", 13, GOLD))
 		"trucks":
 			tr.texture = _icons.icon("truck")
 			name = "Выбрать"
@@ -1095,6 +1124,9 @@ func _toggle(key: String) -> void:
 		_view.call("send", "buy_truck", {})
 	elif key == "trucks":
 		_view.call("next_truck")
+	elif key == "routes":
+		open_routes()
+		_refresh_cards()
 	elif key == "dig":
 		_view.call("set_mode", "select" if mode == "dig" else "dig", "")
 	elif key == "road":
@@ -1551,6 +1583,7 @@ func _refresh_underworld(me: Dictionary, snap: Dictionary) -> void:
 	_heat_lbl.text = "· жар %d" % roundi(hottest) if hottest >= 1.0 else ""
 	_heat_lbl.add_theme_color_override("font_color", BAD if hottest >= _data.bal_f("case_check_heat") else (MID if hottest >= _data.bal_f("case_rumor_heat") else MUTED))
 	_tutorial.refresh()
+	_routes_win.refresh()
 	_board.call("update_cases", cases, int(me.get("dirty", 0)), int(me.get("money", 0)))
 	var show: bool = (_cases_open or serious) and not cases.is_empty()
 	var key: String = str(show) + str(cases) + str(me.get("dirty", 0))
@@ -1680,8 +1713,6 @@ func _process(delta: float) -> void:
 			text = "Сжечь: кликните по своему подпольному помещению. ПКМ — отмена." if bool(_view.get("underground")) else "Снос: кликните или обведите рамкой. Рамка берёт только то, с чего начали. ПКМ — отмена."
 		"dig":
 			text = "Туннель: " + ("нельзя — " + why if why != "" else "$%d. Зажмите ЛКМ и тяните, отпустите — выроется." % cost)
-		"route":
-			text = "Маршрут: " + (why if why != "" else "кликните, чтобы возить сюда. ПКМ — отмена.")
 		"crate":
 			text = "Ящик: " + (why if why != "" else "кликните по зданию соперника.")
 		"move":
@@ -1731,14 +1762,18 @@ func _truck_info(t: Dictionary) -> void:
 	var at_store: bool = t.has("store")
 	var at_trader: bool = t.has("trader")
 	_info_col.add_child(_title("Грузовик", 22))
-	var state: String = "Возит товары города сам."
-	if at_trader:
+	var state: String = "Возит товары города сам." if not t.has("route") else "Работает на торговом маршруте. Ваш приказ снимет его с маршрута."
+	if t.has("route"):
+		pass
+	elif at_trader:
 		state = "Стоит у купца."
 	elif at_store:
 		state = "Стоит у хранилища города."
 	elif manual:
 		state = "Едет по вашему приказу." if str(t.get("phase", "")) != "" else "Ждёт приказа на дороге."
-	_info_col.add_child(_label(state, 16, GOLD))
+	var sl0: Label = _label(state, 16, GOLD)
+	sl0.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info_col.add_child(sl0)
 	var tip: Label = _label("Кликните по дороге, ратуше, складу или купцу, чтобы отправить его туда. ПКМ — снять выбор.", 14, MUTED)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if not at_store and not at_trader: # there the room is for the goods
@@ -2041,61 +2076,33 @@ func _trade_info(b: Dictionary) -> void:
 		_info_col.add_child(row)
 
 
-# Storehouse: its routes and a new one (pick a good and how much the destination should hold).
+# A town's storehouse: the trade routes that stop here and the way to the routes screen.
 func _routes_info(b: Dictionary, me: Dictionary) -> void:
-	var id: int = int(b["id"])
-	var names: Array = (_view.get("map") as Object).get("district_names")
-	var routes: Array = me.get("routes", [])
-	var any: bool = false
-	for r_var in routes:
-		var r: Dictionary = r_var
-		if int(r["src"]) != id and int(r["dst"]) != id:
-			continue
-		if not any:
-			_info_col.add_child(_label("Маршруты", 16, GOLD))
-			any = true
-		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 5)
-		row.add_child(_good_glyph(str(r["good"]), 18))
-		var out: bool = int(r["src"]) == id
-		var txt: String = "%s %s: %d/%d" % ["→" if out else "←", str(names[int(r["dst_region"] if out else r["src_region"])]), int(r["have"]), int(r["target"])]
-		var issue: String = str(r.get("issue", ""))
-		var l: Label = _label(txt + ({"no_road": " · нет дороги", "empty": " · нечего везти"}.get(issue, "") as String), 14, BAD if issue == "no_road" else (MID if issue == "empty" else TEXT))
-		row.add_child(l)
-		row.add_child(_button("×", func() -> void: _view.call("send", "set_route", {"x": int(r["sx"]), "y": int(r["sy"]), "x2": int(r["dx"]), "y2": int(r["dy"]), "good": str(r["good"]), "target": 0}), 13))
-		_info_col.add_child(row)
-	var stock: Dictionary = b.get("stock", {})
-	var goods: Array = []
-	for g in stock.keys():
-		if int(stock[g]) > 0 and not _data.is_illegal(str(g)):
-			goods.append(str(g))
-	if goods.is_empty():
-		return
-	if not goods.has(_route_good):
-		_route_good = str(goods[0])
-	var nrow: HBoxContainer = HBoxContainer.new()
-	nrow.add_theme_constant_override("separation", 5)
-	var pick: OptionButton = OptionButton.new()
-	pick.focus_mode = Control.FOCUS_NONE
-	for i in range(goods.size()):
-		pick.add_item(str(_view.call("good_name", str(goods[i]))), i)
-		if str(goods[i]) == _route_good:
-			pick.select(i)
-	pick.item_selected.connect(func(i: int) -> void: _route_good = str(goods[i]))
-	nrow.add_child(pick)
-	var spin: SpinBox = SpinBox.new()
-	spin.min_value = 5
-	spin.max_value = 60
-	spin.step = 5
-	spin.value = _route_target
-	spin.tooltip_text = "Сколько держать на складе назначения"
-	spin.value_changed.connect(func(v: float) -> void: _route_target = roundi(v))
-	nrow.add_child(spin)
-	var go: Button = _button("Маршрут →", func() -> void: _view.call("start_route", id, _route_good, _route_target), 14)
-	go.disabled = routes.size() >= int(me.get("routes_max", 8))
-	go.tooltip_text = "Затем кликните по складу назначения: свободный грузовик будет возить товар, пока там меньше указанного."
-	nrow.add_child(go)
-	_info_col.add_child(nrow)
+	var n: int = 0
+	for r in me.get("routes", []):
+		for s in r["stops"]:
+			if str(s["kind"]) == "town" and int(s["at"]) == int(b.get("pool", -1)):
+				n += 1
+	_info_col.add_child(_button("Торговые маршруты%s" % (" (%d)" % n if n > 0 else ""), open_routes, 14))
+
+
+func open_routes() -> void:
+	_stats.close()
+	toggle_map(false)
+	_routes_win.open()
+
+
+# For windows that show the world: a map with names, like the one under M.
+func new_world_map() -> Control:
+	var m: WorldMap = WorldMap.new()
+	m.view = _view
+	m.names = true
+	m.font = _root.theme.default_font if _root.theme != null else null
+	return m
+
+
+func truck_icon() -> Texture2D:
+	return _icons.icon("truck")
 
 
 # An underground room of yours: what it does, its stock, pause and burn.
@@ -2293,7 +2300,7 @@ func _what_to_do(b: Dictionary, def: Dictionary) -> String:
 		var parts: PackedStringArray = []
 		if makers != "":
 			parts.append("постройте " + makers)
-		parts.append("привезите маршрутом со склада другого региона")
+		parts.append("привезите торговым маршрутом из другого города")
 		if tradeable:
 			parts.append("купите у купца и привезите грузовиком")
 		return "Что делать — %s нет нигде рядом: %s." % [gname, ", ".join(parts)]
@@ -2357,6 +2364,9 @@ func close_overlays() -> bool:
 	if _stats.visible:
 		_stats.close()
 		return true
+	if _routes_win.visible:
+		_routes_win.back()
+		return true
 	if _map_panel.visible:
 		toggle_map(false)
 		return true
@@ -2367,6 +2377,11 @@ func close_overlays() -> bool:
 func handle_key(key: Key) -> bool:
 	if not _root.visible:
 		return false
+	if _routes_win.visible: # its own fields take the keys
+		return false
+	if key == KEY_T:
+		open_routes()
+		return true
 	if key == KEY_X:
 		_tool("demolish")
 		return true
