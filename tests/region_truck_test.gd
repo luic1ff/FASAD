@@ -120,7 +120,10 @@ func _initialize() -> void:
 	await _wait(1.5)
 
 	# The trucks wait by the hall; click one.
-	var node: Node3D = (_view.get("_truck_nodes") as Dictionary).values()[0]
+	var node: Node3D = null # mine: the computer players have trucks of their own
+	for tid in (_view.get("_truck_nodes") as Dictionary).keys():
+		if not (_view.call("truck_data", tid) as Dictionary).is_empty():
+			node = (_view.get("_truck_nodes") as Dictionary)[tid]
 	await _click(node.position)
 	var id: int = int(_view.get("selected_truck"))
 	_check(id >= 0 and (_hud.get("_info") as Control).visible, "a click picks the truck")
