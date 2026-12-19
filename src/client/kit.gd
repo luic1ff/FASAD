@@ -176,7 +176,9 @@ func add_multimesh(parent: Node3D, model: String, xforms: Array[Transform3D], ca
 # at kit scale but shrunk to fit `fit` (world units, x/z) if it would overhang.
 func placed_xform(model: String, pos: Vector3, yaw_deg: float, scale: float, fit: Vector2 = Vector2.ZERO) -> Transform3D:
 	var box: AABB = bounds(model)
-	var yaw: float = deg_to_rad(float(visuals.get("front_yaw", 180.0)) + yaw_deg)
+	# front_yaw turns the old Kenney models (front to +Z); the Blender-built v2 models already face -Z.
+	var base: float = 0.0 if model.contains("/period/v2/") else float(visuals.get("front_yaw", 180.0))
+	var yaw: float = deg_to_rad(base + yaw_deg)
 	var odd: bool = is_equal_approx(absf(cos(yaw)), 0.0)
 	var sx: float = box.size.z if odd else box.size.x
 	var sz: float = box.size.x if odd else box.size.z

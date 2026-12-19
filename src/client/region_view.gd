@@ -1047,7 +1047,7 @@ func _create_building_node(e: Dictionary) -> Node3D:
 	var art: Node3D = _art(type_id, int(e.get("tier", 0)))
 	art.rotation.y = KitScript.facing_rotation(CityMapScript.DIRS[clampi(int(e.get("rot", 0)), 0, 3)])
 	if type_id == "town_hall":
-		art.scale = Vector3.ONE * (1.0 + 0.12 * float(int(e.get("level", 1)) - 1))
+		art.scale = Vector3.ONE * minf(1.0 + 0.04 * float(int(e.get("level", 1)) - 1), 1.1) # grows a little, stays on its plot
 	root.add_child(art)
 	if bool(e.get("blueprint", false)): # a plan on paper: translucent blue, no flag or kerb
 		var bp: StandardMaterial3D = StandardMaterial3D.new()
@@ -1157,7 +1157,7 @@ func _refresh_trucks(list: Array) -> void:
 		var t: Dictionary = t_var
 		var id: int = int(t["id"])
 		seen[id] = true
-		var target: Vector3 = tile_to_world(Vector2(float(t["x"]), float(t["y"])))
+		var target: Vector3 = _truck_spot(t)
 		if not _truck_nodes.has(id):
 			var node: Node3D = _kit.vehicle(_kit.visuals.get("truck", {}))
 			var crate: MeshInstance3D = MeshInstance3D.new()
@@ -1185,6 +1185,22 @@ func _refresh_trucks(list: Array) -> void:
 			_truck_nodes.erase(id_var)
 			_truck_targets.erase(id_var)
 			_truck_motion.erase(id_var)
+
+
+# Where a truck stands: on its tile, or, while it waits inside a building with no road yet (a fresh town
+# hall), in the yard in front of the door, side by side.
+func _truck_spot(t: Dictionary) -> Vector3:
+	var tile: Vector2i = Vector2i(int(t["x"]), int(t["y"]))
+	var e: Dictionary = _buildings_by_tile.get(tile, {})
+	if e.is_empty() or map.is_road(tile):
+		return tile_to_world(Vector2(float(t["x"]), float(t["y"])))
+	var r: Rect2i = Rect2i(int(e["x"]), int(e["y"]), int(e.get("w", 1)), int(e.get("h", 1)))
+	var dir: Vector2i = CityMapScript.DIRS[clampi(int(e.get("rot", 0)), 0, 3)]
+	var half: float = TILE * 0.5 * float(r.size.y if dir.y != 0 else r.size.x)
+	var front: Vector3 = Vector3(float(dir.x), 0.0, float(dir.y))
+	var side: Vector3 = Vector3(-front.z, 0.0, front.x)
+	var slot: float = float(int(t["id"]) % 3) - 1.0
+	return rect_center(r) + front * (half + TILE * 0.45) + side * slot * TILE * 0.55
 
 
 func _rebuild_roads() -> void:

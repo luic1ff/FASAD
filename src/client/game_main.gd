@@ -37,6 +37,21 @@ func _ready() -> void:
 			await get_tree().create_timer(0.5).timeout
 			get_node("HUD").get("_menu_panel").call("_enter_room", arg.trim_prefix("--join="))
 			return
+		if arg.begins_with("--lan="): # "--lan=ADDR:PORT": join a LAN server straight away and found a town (testing)
+			await get_tree().create_timer(0.5).timeout
+			var net: Node = get_node("/root/NetService")
+			var parts: PackedStringArray = arg.trim_prefix("--lan=").split(":")
+			net.connect("command_rejected", func(r: String) -> void: print("LAN rejected: ", r))
+			net.connect("command_succeeded", func(c: String, _d: Dictionary) -> void: print("LAN ok: ", c))
+			net.call("join_server", parts[0], int(parts[1]) if parts.size() > 1 else 7777)
+			while int(net.get("local_player_id")) < 0 or (net.get("world_blob") as PackedByteArray).is_empty():
+				await get_tree().process_frame
+			await get_tree().create_timer(1.0).timeout
+			var map: Object = preload("res://src/sim/city_map.gd").new()
+			map.call("from_blob", net.get("world_blob"))
+			var home: Vector2i = (map.get("start_tiles") as Array)[int(net.get("local_player_id"))]
+			net.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
+			return
 	if OS.get_cmdline_user_args().has("--regions"):
 		await _demo_regions(region_view)
 		return
@@ -106,6 +121,9 @@ func _demo_regions(view: Node) -> void:
 	var ws: Object = net.get("_world_state")
 	var map: Object = ws.get("map")
 	var home: Vector2i = (map.get("start_tiles") as Array)[0]
+	if args.has("--hall"): # screenshots: a fresh town hall with no road yet
+		net.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
+		await _frames(3)
 	if args.has("--village"):
 		net.call("submit_intent", "found_town", {"x": home.x, "y": home.y})
 		await _frames(3)

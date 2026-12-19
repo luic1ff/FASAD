@@ -1141,30 +1141,23 @@
         2,
         2
       ],
-      "fill": 0.95,
+      "fill": 0.78,
       "props": [
         {
           "model": "res://assets/period/v2/lamp.tscn",
           "pos": [
-            -1.6,
-            -1.6
+            -1.85,
+            -1.85
           ],
           "scale": 1
         },
         {
           "model": "res://assets/period/v2/lamp.tscn",
           "pos": [
-            1.6,
-            -1.6
+            1.85,
+            -1.85
           ],
           "scale": 1
-        },
-        {
-          "model": "res://assets/period/v2/planter.tscn",
-          "pos": [
-            0,
-            -1.7
-          ]
         }
       ]
     },

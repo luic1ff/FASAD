@@ -8,6 +8,8 @@ const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Snapshot = preload("res://src/sim/snapshot.gd")
 const RegionsStats = preload("res://src/sim/regions_stats.gd")
 const MatchOptions = preload("res://src/sim/match_options.gd")
+const SaveGame = preload("res://src/sim/save_game.gd")
+const SAVE_DIR: String = "user://saves"
 
 const DEFAULT_PORT: int = 7777
 const MAX_CATCHUP_STEPS: int = 5
@@ -125,6 +127,73 @@ func _prepare_session(mode: String) -> bool:
 		return false
 	_prepared = state
 	return true
+
+
+# ---------------------------------------------------------------- saved matches
+
+# Only the machine that runs the match has the whole world: solo, or the host of a LAN server.
+func can_save() -> bool:
+	return is_server and not is_dedicated and _world_state != null and not is_loading and local_player_id >= 0
+
+
+# Writes the match to user://saves. Returns "" or what went wrong.
+func save_match(title: String) -> String:
+	if not can_save():
+		return "Сохранять можно только одиночную игру или свой сервер."
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var path: String = "%s/%s.fsave" % [SAVE_DIR, Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")]
+	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return "Не удалось записать файл (%d)." % FileAccess.get_open_error()
+	file.store_buffer(SaveGame.save(_world_state, title))
+	file.close()
+	return ""
+
+
+# Saved matches, newest first: [{path, title, saved_at, mode, tick}].
+func list_saves() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for name in DirAccess.get_files_at(SAVE_DIR):
+		if not name.ends_with(".fsave"):
+			continue
+		var path: String = SAVE_DIR + "/" + name
+		var head: Dictionary = SaveGame.header(FileAccess.get_file_as_bytes(path))
+		if head.is_empty():
+			continue
+		head["path"] = path
+		out.append(head)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return str(a["saved_at"]) > str(b["saved_at"]))
+	return out
+
+
+func delete_save(path: String) -> void:
+	if path.begins_with(SAVE_DIR + "/") and path.ends_with(".fsave"):
+		DirAccess.remove_absolute(path)
+
+
+# Continues a saved match alone (you play your old seat, slot 0). The world is read on another thread.
+func load_match(path: String) -> void:
+	if is_loading:
+		return
+	disconnect_peer(false)
+	var ticket: int = load_ticket
+	loading.emit("Загружаем партию...", 0.4)
+	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
+	var holder: Array = [null]
+	var task: int = WorkerThreadPool.add_task(func() -> void: holder[0] = SaveGame.load_world(bytes), true)
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	if ticket != load_ticket:
+		return
+	var state: WorldStateScript = holder[0]
+	if state == null:
+		loading.emit("", 0.0)
+		connection_status_changed.emit("Сохранение повреждено или от другой версии игры.", false, false, -1)
+		return
+	match_options = state.options.duplicate()
+	_prepared = state
+	start_solo(state.mode)
 
 
 # A new world made on another thread (pure simulation code, no nodes). null = broken data files.
@@ -503,6 +572,7 @@ func _broadcast_snapshots(everyone: bool = false) -> void:
 		snap["time_control"] = time_control
 		snap["rematch_votes"] = _rematch_votes.size()
 		snap["humans"] = _peer_to_player.size()
+		snap["proto"] = protocol()
 		if peer_id == HOST_PEER_ID and _has_local_player():
 			_note_loading(snap)
 			snapshot_received.emit(snap)
@@ -640,6 +710,29 @@ func _assign_slot(peer_id: int, token: String) -> void:
 	_broadcast_snapshots()
 
 
+# What a client and a server must share to talk: the names of every RPC and the intent schema. Any change
+# to them gives another number, so a server on an older build is told apart instead of losing commands.
+var _protocol: int = 0
+
+
+func protocol() -> int:
+	if _protocol == 0:
+		var names: PackedStringArray = []
+		for m in (get_script() as Script).get_script_method_list():
+			if str(m["name"]).begins_with("_rpc_"):
+				names.append(str(m["name"]))
+		names.sort()
+		var keys: Array = INTENT_SCHEMA.keys()
+		keys.sort()
+		_protocol = absi(hash(",".join(names) + "|" + str(keys))) % 1000000 + 1
+	return _protocol
+
+
+func _leave_other_version() -> void:
+	disconnect_peer(false)
+	connection_status_changed.emit("У сервера другая версия игры: обновите игру и сервер до одной версии (на сервере — deploy.sh).", false, false, -1)
+
+
 func _leave_old_server() -> void:
 	disconnect_peer(false)
 	connection_status_changed.emit("У сервера другая версия игры: он не прислал карту", false, false, -1)
@@ -768,6 +861,10 @@ func _rpc_receive_world(blob: PackedByteArray) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_receive_snapshot(snap: Dictionary) -> void:
+	if int(snap.get("proto", -1)) != protocol(): # another build: its RPCs differ, commands and settings would be lost
+		if _peer != null:
+			_leave_other_version.call_deferred()
+		return
 	is_paused = bool(snap.get("is_paused", false))
 	sim_speed = int(snap.get("sim_speed", 1))
 	_note_loading(snap)

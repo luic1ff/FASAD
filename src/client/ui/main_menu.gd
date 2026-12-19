@@ -55,6 +55,11 @@ var _match_opts: Dictionary = {}
 var _match_spec: Dictionary = {}
 var _match_target: String = "solo" # "solo" | "server" | "online"
 var _match_go: Button
+# Saved matches: "Сохранить игру" in a session, "Загрузить игру" on the title screen and in a session.
+var _saves: VBoxContainer
+var _saves_list: VBoxContainer
+var _save_button: Button
+var _load_button: Button
 
 
 func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float) -> void:
@@ -79,6 +84,7 @@ func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float
 	_confirm = _page()
 	_modes = _page()
 	_match = _page()
+	_saves = _page()
 	_build_home()
 	_build_modes()
 	_build_match()
@@ -86,6 +92,7 @@ func setup(net: Node, title_font: Font, ui_scale: float, low: float, high: float
 	_build_settings(ui_scale, low, high)
 	_build_audio_settings()
 	_build_confirmation()
+	_build_saves()
 	_status = _text(_column, "", 16)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.visible = false
@@ -199,6 +206,8 @@ func _build_home() -> void:
 	gap.custom_minimum_size.y = 10
 	_home.add_child(gap)
 	_main_action = _action(_home, "Одиночная игра", _start_or_resume, true)
+	_save_button = _action(_home, "Сохранить игру", _save_now)
+	_load_button = _action(_home, "Загрузить игру", _open_saves)
 	_network_button = _action(_home, "Сетевая игра", func() -> void: _show_page(_network, _address))
 	_rematch = _action(_home, "Новая партия", _ask_restart)
 	_options_button = _action(_home, "Настройки и управление", func() -> void: _show_page(_settings, _scale_slider))
@@ -434,6 +443,60 @@ func _ask_leave() -> void:
 	_show_page(_confirm, _cancel_button)
 
 
+func _build_saves() -> void:
+	_headline(_saves, "Сохранённые партии")
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.custom_minimum_size.y = 360
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_saves.add_child(scroll)
+	_saves_list = VBoxContainer.new()
+	_saves_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_saves_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(_saves_list)
+	_action(_saves, "Назад", back)
+
+
+# Saves the match at once; the name says where and how long it has been played.
+func _save_now() -> void:
+	var minutes: int = int(_net.get("_world_state").tick_number) / maxi(1, int(_net.get("_world_state").data.tick_rate)) / 60
+	var mode_name: String = "Регионы" if str(_net.get("game_mode")) == "regions" else "Город"
+	var err: String = str(_net.call("save_match", "%s · %d ч %02d мин игры" % [mode_name, minutes / 60, minutes % 60]))
+	set_status(err if err != "" else "Партия сохранена.")
+
+
+func _open_saves() -> void:
+	for c in _saves_list.get_children():
+		_saves_list.remove_child(c)
+		c.queue_free()
+	var saves: Array = _net.call("list_saves")
+	if saves.is_empty():
+		var none: Label = _text(_saves_list, "Сохранений пока нет. В партии: Меню → «Сохранить игру».", 15)
+		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for s_var in saves:
+		var save: Dictionary = s_var
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		_saves_list.add_child(row)
+		var when: String = str(save["saved_at"]).replace("T", " ").substr(0, 16)
+		var open: Button = Button.new()
+		open.text = "%s\n%s" % [str(save["title"]), when]
+		open.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		open.custom_minimum_size.y = 52
+		open.tooltip_text = "Продолжить эту партию"
+		var path: String = str(save["path"])
+		open.pressed.connect(func() -> void: _net.call("load_match", path))
+		row.add_child(open)
+		var drop: Button = Button.new()
+		drop.text = "✕"
+		drop.custom_minimum_size = Vector2(44, 52)
+		drop.tooltip_text = "Удалить сохранение"
+		drop.pressed.connect(func() -> void:
+			_net.call("delete_save", path)
+			_open_saves())
+		row.add_child(drop)
+	_show_page(_saves, _saves_list.get_child(0) if _saves_list.get_child_count() > 0 else _saves)
+
+
 func _start_or_resume() -> void:
 	if _in_game:
 		resume_requested.emit()
@@ -562,7 +625,7 @@ static func _thousands(n: int) -> String:
 
 
 func _show_page(page: Control, focus: Control) -> void:
-	for item in [_home, _network, _settings, _audio_settings, _audio_credits, _confirm, _modes, _match]:
+	for item in [_home, _network, _settings, _audio_settings, _audio_credits, _confirm, _modes, _match, _saves]:
 		item.visible = item == page
 	set_status("")
 	_arrange()
@@ -580,6 +643,8 @@ func open(in_game: bool) -> void:
 	_main_action.text = "Продолжить" if in_game else "Одиночная игра"
 	_leave.text = "В главное меню" if in_game else "Выйти из игры"
 	_network_button.visible = not in_game
+	_save_button.visible = in_game and bool(_net.call("can_save"))
+	_load_button.visible = not in_game or bool(_net.get("is_solo"))
 	_rematch.visible = in_game
 	_session.visible = in_game
 	_update_session()
@@ -606,6 +671,8 @@ func back() -> void:
 			_show_page(_modes, _solo_mode_first)
 	elif _confirm.visible:
 		_show_page(_home, _return_button)
+	elif _saves.visible:
+		_show_page(_home, _load_button)
 	elif _in_game:
 		resume_requested.emit()
 
