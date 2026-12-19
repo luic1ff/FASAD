@@ -98,6 +98,7 @@
   "_match_options": "Match settings chosen in the menu before a «Регионы» game (src/sim/match_options.gd). choices = what the menu offers, default = what a game gets without settings. regions 0 = random from world_map.json region_count; otherwise the map is scaled so every region keeps its size (base_regions at the size of world_map.json). police multiplies how fast heat builds up in every region. goal: none = sandbox.",
   "match_options": {
     "start_money": {"default": 4000, "choices": [2000, 4000, 8000, 15000]},
+    "bots": {"default": 2, "choices": [0, 1, 2, 3]},
     "start_wood": {"default": 40, "choices": [20, 40, 80, 150]},
     "regions": {"default": 0, "min": 4, "max": 12, "base_regions": 11},
     "police": {"default": 1.0, "choices": [0.6, 1.0, 1.5]},

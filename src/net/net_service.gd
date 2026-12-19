@@ -9,6 +9,7 @@ const Snapshot = preload("res://src/sim/snapshot.gd")
 const RegionsStats = preload("res://src/sim/regions_stats.gd")
 const MatchOptions = preload("res://src/sim/match_options.gd")
 const SaveGame = preload("res://src/sim/save_game.gd")
+const BotScript = preload("res://src/sim/bot_regions.gd")
 const SAVE_DIR: String = "user://saves"
 
 const DEFAULT_PORT: int = 7777
@@ -96,6 +97,7 @@ var match_options: Dictionary = {}
 # their settings once seated in slot 0, and the server remakes the map. Accepted once, from slot 0 only,
 # before anyone has sent a command.
 var room_options_to_send: Dictionary = {}
+var _bots: Dictionary = {} # slot -> bot_regions.gd playing it (server side; the slots are in WorldState.bots)
 var _options_open: bool = false
 var _stats_asked: Dictionary = {} # player_id -> msec of the last statistics request
 
@@ -229,6 +231,7 @@ func start_solo(mode: String = "city") -> Error:
 	is_server = true
 	is_solo = true
 	_claim_host_slot()
+	_seat_bots()
 	connection_status_changed.emit("Одиночная игра", true, true, local_player_id)
 	_broadcast_snapshots()
 	return OK
@@ -264,6 +267,7 @@ func start_server(port: int = DEFAULT_PORT, dedicated: bool = false, mode: Strin
 	is_dedicated = dedicated
 	if not dedicated:
 		_claim_host_slot()
+	_seat_bots()
 	var status: String = "Сервер :%d" % port if dedicated else "Хост :%d (игрок %d)" % [port, local_player_id + 1]
 	connection_status_changed.emit(status, true, true, local_player_id)
 	_broadcast_snapshots()
@@ -363,6 +367,31 @@ static func _new_world_seed() -> int:
 func _publish_world() -> void:
 	world_blob = _world_state.map.to_blob() if _world_state.is_regions() else PackedByteArray()
 	world_id += 1
+
+
+# Computer players in the «Регионы» seats nobody holds: as many as the match settings ask, from the
+# last seat down (seat 0 is the host or the room creator). A loaded match keeps its own bots.
+func _seat_bots() -> void:
+	_bots.clear()
+	if _world_state == null or not _world_state.is_regions():
+		return
+	var taken: Array = _peer_to_player.values()
+	if _world_state.bots.is_empty():
+		var want: int = int(_world_state.options.get("bots", 0))
+		for slot in range(_world_state.players.size() - 1, 0, -1):
+			if want <= 0:
+				break
+			if taken.has(slot) or _world_state.players[slot].active:
+				continue
+			_world_state.bots[slot] = "greedy"
+			want -= 1
+	for slot_var in _world_state.bots.keys():
+		var slot: int = int(slot_var)
+		if taken.has(slot):
+			_world_state.bots.erase(slot)
+			continue
+		_world_state.activate_player(slot)
+		_bots[slot] = BotScript.new(slot, str(_world_state.bots[slot_var]))
 
 
 func _claim_host_slot() -> void:
@@ -503,6 +532,8 @@ func _server_step() -> void:
 
 	if not is_paused:
 		for _i in range(sim_speed):
+			for bot in _bots.values():
+				bot.think(_world_state)
 			TickEngine.tick(_world_state)
 	_broadcast_snapshots()
 
@@ -651,6 +682,7 @@ func _reset_match_state(fresh: WorldStateScript) -> void:
 			_world_state.activate_player(slot)
 		else:
 			_slot_tokens[slot] = ""
+	_seat_bots()
 	for peer_id_var in _peer_to_player.keys():
 		var peer_id: int = int(peer_id_var)
 		if peer_id == HOST_PEER_ID and _has_local_player():
@@ -700,8 +732,15 @@ func _assign_slot(peer_id: int, token: String) -> void:
 				break
 	if slot < 0:
 		for i in range(_slot_tokens.size()):
-			if _slot_tokens[i] == "" and not connected_slots.has(i):
+			if _slot_tokens[i] == "" and not connected_slots.has(i) and not _world_state.bots.has(i):
 				slot = i
+				break
+	if slot < 0: # every free seat has a bot: the person takes over its town
+		for i in range(_slot_tokens.size()):
+			if _world_state.bots.has(i) and not connected_slots.has(i):
+				slot = i
+				_world_state.bots.erase(i)
+				_bots.erase(i)
 				break
 	if slot < 0:
 		_rpc_command_rejected.rpc_id(peer_id, "сервер заполнен")

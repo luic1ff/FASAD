@@ -13,7 +13,7 @@ const Trader = preload("res://src/sim/trader.gd")
 const RegionsTrade = preload("res://src/sim/regions_trade.gd")
 
 # Keys allowed in another player's entries. Anything else is a fog-of-war leak.
-const PUBLIC_PLAYER_KEYS: Array[String] = ["player_id", "active"]
+const PUBLIC_PLAYER_KEYS: Array[String] = ["player_id", "active", "bot"] # "bot": everybody may know a seat is played by the computer
 # level (town halls) and tier (houses) are seen from the street in «Регионы».
 const PUBLIC_BUILDING_KEYS: Array[String] = ["id", "type", "x", "y", "w", "h", "rot", "owner", "level", "tier"]
 const PUBLIC_TRUCK_KEYS: Array[String] = ["id", "owner", "x", "y"]
@@ -45,7 +45,7 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 
 	var players: Array = []
 	for p in state.players:
-		var e: Dictionary = {"player_id": p.player_id, "active": p.active}
+		var e: Dictionary = {"player_id": p.player_id, "active": p.active, "bot": state.bots.has(p.player_id)}
 		if p.player_id == viewer:
 			e["money"] = p.money
 			e["dirty"] = p.dirty

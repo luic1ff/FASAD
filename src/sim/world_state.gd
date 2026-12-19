@@ -181,6 +181,7 @@ var pool: Dictionary = {}
 # «Регионы»: the neutral trader's price factor per good, shared by all players; the first player to reach the goal.
 var market: Dictionary = {}
 var winner: int = -1
+var bots: Dictionary = {} # «Регионы»: slot -> character of the computer player in it (bot_regions.gd)
 var options: Dictionary = {} # «Регионы»: match settings this world was made with (match_options.gd)
 var sales_log: Array = [] # «Регионы»: last minute of clean sales and purchases [second, player, building, "store"|"trade"|"buy", good, price]
 var _dug_cache: Dictionary = {} # pid -> [dig_version, Array]
