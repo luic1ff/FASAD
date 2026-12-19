@@ -3,7 +3,7 @@ extends RefCounted
 # regions, police strength and the goal. Pure data: the server applies them to its own copy of the game
 # data before the map is made; clients only see the result (map, money, goal in the snapshot).
 
-const KEYS: Array[String] = ["start_money", "start_wood", "regions", "police", "goal"]
+const KEYS: Array[String] = ["start_money", "start_wood", "regions", "police", "goal", "bots"]
 
 
 # The defaults of every option.
@@ -70,4 +70,4 @@ static func apply(regions: Dictionary, city: Dictionary, opts: Dictionary) -> vo
 # One line for the menu and the loading screen.
 static func describe(opts: Dictionary) -> String:
 	var n: int = int(opts.get("regions", 0))
-	return "$%d · доски %d · %s · полиция ×%s · цель: %s" % [int(opts.get("start_money", 0)), int(opts.get("start_wood", 0)), "регионов %d" % n if n > 0 else "регионов 10–12", str(opts.get("police", 1.0)), {"none": "нет", "short": "короткая", "long": "длинная"}.get(str(opts.get("goal", "")), "?")]
+	return "$%d · доски %d · %s · полиция ×%s · цель: %s · ботов %d" % [int(opts.get("start_money", 0)), int(opts.get("start_wood", 0)), "регионов %d" % n if n > 0 else "регионов 10–12", str(opts.get("police", 1.0)), {"none": "нет", "short": "короткая", "long": "длинная"}.get(str(opts.get("goal", "")), "?"), int(opts.get("bots", 0))]
