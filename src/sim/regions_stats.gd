@@ -118,8 +118,8 @@ static func economy(state: WorldStateScript, pid: int) -> Dictionary:
 			for g2 in (recipe.get("inputs", {}) as Dictionary).keys():
 				_add(goods, str(g2), 2, float(recipe["inputs"][g2]) * cycles * (0.0 if b.paused else 1.0))
 			(e["makers"] as Array).append([b.id, b.type_id, b.tile.x, b.tile.y, b.status, b.status_good, snappedf(b.work_load, 0.01), b.paused, b.staff, data.workers_of(b.type_id)])
-		if bool(def.get("storage_all", false)) and not b.under:
-			var room: int = data.storage_of(b.type_id)
+		if b.pool == b.id: # the shared stock counts once
+			var room: int = state.capacity(b)
 			for g3 in data.goods.keys():
 				if data.accepts_good(b.type_id, str(g3)) and (b.stock_of(str(g3)) > 0 or goods.has(g3)):
 					_add(goods, str(g3), 4, float(b.stock_of(str(g3))))
@@ -128,11 +128,11 @@ static func economy(state: WorldStateScript, pid: int) -> Dictionary:
 			var t: Array = e["tiers"][b.tier]
 			t[0] = int(t[0]) + 1
 			t[1] = float(t[1]) + b.residents
-			t[2] = int(t[2]) + roundi(Regions.house_capacity(state, b.tier))
+			t[2] = int(t[2]) + roundi(Regions.house_capacity(state, b.tier)) + int(Regions.optional_bonus(data, b.tier, b.needs)["room"])
 			t[3] = float(t[3]) + b.happiness
 			t[4] = float(t[4]) + b.residents * per_resident
 			t[6] = float(t[6]) + b.tax_per_min
-			for n in Regions.tier_needs(data, b.tier):
+			for n in Regions.tier_needs(data, b.tier) + Regions.tier_options(data, b.tier):
 				t[7][n] = float((t[7] as Dictionary).get(n, 0.0)) + float(b.needs.get(n, 0.0))
 			if b.covered:
 				var rates: Dictionary = data.region_tier(b.tier).get("goods", {})

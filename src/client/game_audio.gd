@@ -210,7 +210,8 @@ func _on_command(action: String, detail: Dictionary) -> void:
 	if EVENT_COMMANDS.has(action):
 		return
 	var cue: String = "command." + action
-	if action == "build":
+	if action == "build" or action == "build_area":
+		cue = "command.build"
 		if int(detail.get("blueprint", 0)) == 1:
 			cue = "build.blueprint"
 		else:

@@ -135,11 +135,15 @@ func _nearest_by_road() -> bool:
 		_fail("detour test layout is wrong: straight %d/%d, by road %d/%d" % [straight_wh, straight_hall, road_wh, road_hall])
 		_state = keep
 		return false
+	var detours: int = 0 # hall and warehouse share one stock: only the place to unload differs
 	for _i in range(_state.data.tick_rate * 120):
 		TickEngine.tick(_state)
-	var ok: bool = hall.stock_of("logs") > 0 and wh.stock_of("logs") == 0
+		for t_var in _state.trucks.values():
+			if (t_var as WorldStateScript.TruckState).source_id == jack.id and (t_var as WorldStateScript.TruckState).dest_id == wh.id:
+				detours += 1
+	var ok: bool = hall.stock_of("logs") > 0 and detours == 0
 	if not ok:
-		_fail("logs went to the far warehouse (hall %d, warehouse %d)" % [hall.stock_of("logs"), wh.stock_of("logs")])
+		_fail("logs went to the far warehouse (hall %d, trips there %d)" % [hall.stock_of("logs"), detours])
 	_state = keep
 	return ok
 

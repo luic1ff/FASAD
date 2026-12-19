@@ -10,6 +10,7 @@ const WorldStateScript = preload("res://src/sim/world_state.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 const RegionsTrade = preload("res://src/sim/regions_trade.gd")
+const Logistics = preload("res://src/sim/logistics.gd")
 
 const ZONE_NONE: int = 0
 const ZONE_OUTER: int = 1
@@ -42,6 +43,16 @@ static func halls_of_state(state: WorldStateScript) -> Array:
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
 		if not b.under and not b.blueprint and state.data.building_def(b.type_id).has("hall"):
+			out.append(hall_entry(state.data, b.type_id, b.owner, b.level, Rect2i(b.tile, b.size)))
+	return out
+
+
+# Halls as `pid` draws with them: the standing ones and their own mini halls on paper.
+static func plan_halls(state: WorldStateScript, pid: int) -> Array:
+	var out: Array = halls_of_state(state)
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.blueprint and b.owner == pid and state.data.building_def(b.type_id).has("hall"):
 			out.append(hall_entry(state.data, b.type_id, b.owner, b.level, Rect2i(b.tile, b.size)))
 	return out
 
@@ -109,7 +120,8 @@ static func has_town(halls: Array, pid: int) -> bool:
 
 # Ground, zone, deposit and road rules of a building footprint ("" = fine). Ignores other buildings,
 # money and materials: the caller checks those.
-static func site_reason(map: CityMapScript, data: GameDataScript, halls: Array, pid: int, type_id: String, rect: Rect2i, rot: int) -> String:
+# `plan` = a drawing on paper: roads and the number of mini halls are checked when it is built.
+static func site_reason(map: CityMapScript, data: GameDataScript, halls: Array, pid: int, type_id: String, rect: Rect2i, rot: int, plan: bool = false) -> String:
 	var def: Dictionary = data.building_def(type_id)
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
@@ -120,14 +132,13 @@ static func site_reason(map: CityMapScript, data: GameDataScript, halls: Array, 
 				return "здесь вода"
 			if map.is_road(t):
 				return "здесь дорога"
+			if map.trader_at(t) >= 0:
+				return "здесь поселение купца"
 	var zone: String = str(def.get("zone", "inner"))
 	if zone == "road": # mini town hall: anywhere your road reaches, clear of rivals
-		var access: Vector2i = map.front_access(rect, rot)
-		if access.x < 0:
-			return "поставьте фасадом к дороге"
-		if map.road_owner_at(access) != pid:
-			return "нужна ваша собственная дорога у фасада"
-		if minis_owned(halls, pid) >= minis_allowed(data, halls, pid):
+		if not plan and not _own_road_beside(map, rect, pid):
+			return "нужна ваша дорога рядом, с любой стороны"
+		if not plan and minis_owned(halls, pid) >= minis_allowed(data, halls, pid):
 			return "больше мини-ратуш нельзя: улучшите ратушу"
 		var r: Vector2 = hall_radii(data, type_id, 1)
 		return overlap_reason(halls, pid, rect_center(rect), r.y, map)
@@ -155,9 +166,113 @@ static func site_reason(map: CityMapScript, data: GameDataScript, halls: Array, 
 		if not map.region_has_resource(map.district_at(rect.position), res):
 			var rname: String = str(((data.regions.get("resources", {}) as Dictionary).get(res, {}) as Dictionary).get("name", res))
 			return "%s в этом регионе не растут" % rname.to_lower()
-	if map.front_access(rect, rot).x < 0:
-		return "фасад должен выходить на дорогу"
+	if not plan and map.any_access(rect, rot).x < 0:
+		return "рядом нужна дорога, с любой стороны"
 	return ""
+
+
+static func _own_road_beside(map: CityMapScript, rect: Rect2i, pid: int) -> bool:
+	for y in range(rect.position.y - 1, rect.end.y + 1):
+		for x in range(rect.position.x - 1, rect.end.x + 1):
+			var side_x: bool = x < rect.position.x or x >= rect.end.x
+			var side_y: bool = y < rect.position.y or y >= rect.end.y
+			if side_x != side_y and map.is_road(Vector2i(x, y)) and map.road_owner_at(Vector2i(x, y)) == pid:
+				return true
+	return false
+
+
+# The region whose storehouses a building belongs to: the one of the town that covers the tile, so a
+# house just over the border still lives with the town hall next to it.
+static func town_region(map: CityMapScript, halls: Array, pid: int, t: Vector2i) -> int:
+	var own: int = map.district_at(t)
+	var best: int = own
+	var best_d: float = INF
+	for h_var in halls:
+		var h: Dictionary = h_var
+		var c: Vector2 = Vector2(float(h["cx"]), float(h["cy"]))
+		var d: float = Vector2(t).distance_to(c)
+		if int(h["owner"]) != pid or d > float(h["r_out"]):
+			continue
+		var r: int = map.district_at(Vector2i(floori(c.x), floori(c.y)))
+		if r == own:
+			return own
+		if d < best_d:
+			best_d = d
+			best = r
+	return best
+
+
+# Where the materials of a new building come from. A mini town hall in a region where you own no hall
+# yet is paid for by the town hall's storehouses, or no second region could ever be settled.
+static func pay_region(map: CityMapScript, data: GameDataScript, halls: Array, pid: int, type_id: String, t: Vector2i) -> int:
+	if not data.building_def(type_id).has("hall"):
+		return town_region(map, halls, pid, t)
+	var own: int = map.district_at(t)
+	var home: int = own
+	for h_var in halls:
+		var h: Dictionary = h_var
+		if int(h["owner"]) != pid:
+			continue
+		var r: int = map.district_at(Vector2i(floori(float(h["cx"])), floori(float(h["cy"]))))
+		if r == own:
+			return own
+		if str(h["kind"]) == "town":
+			home = r
+	return home
+
+
+# ---------------------------------------------------------------- dragging out a strip of buildings (shared)
+
+# Anchors of the buildings a drag from a to b lays out: one row or two side by side, never three, so
+# that every one of them can have a road.
+static func strip_anchors(map: CityMapScript, size: Vector2i, rot: int, a: Vector2i, b: Vector2i, most: int) -> Array[Vector2i]:
+	var s: Vector2i = map.footprint(a, size, rot).size
+	var n: Vector2i = Vector2i(floori(float(absi(b.x - a.x)) / float(s.x)) + 1, floori(float(absi(b.y - a.y)) / float(s.y)) + 1)
+	if absi(b.x - a.x) >= absi(b.y - a.y):
+		n.y = mini(n.y, 2)
+	else:
+		n.x = mini(n.x, 2)
+	var dir: Vector2i = Vector2i(1 if b.x >= a.x else -1, 1 if b.y >= a.y else -1)
+	var out: Array[Vector2i] = []
+	var along_x: bool = n.x >= n.y
+	for i in range(n.x if along_x else n.y):
+		for j in range(n.y if along_x else n.x):
+			if out.size() < most:
+				out.append(a + (Vector2i(i, j) if along_x else Vector2i(j, i)) * s * dir)
+	return out
+
+
+# Turns a building of a strip towards a road without changing its footprint.
+static func strip_rotation(map: CityMapScript, size: Vector2i, rot: int, anchor: Vector2i) -> int:
+	for turn in range(4):
+		if turn % 2 == 1 and size.x != size.y:
+			continue
+		var r: int = (rot + turn) % 4
+		if map.front_access(map.footprint(anchor, size, r), r).x >= 0:
+			return r
+	return rot
+
+
+static func drag_rect(a: Vector2i, b: Vector2i) -> Rect2i:
+	var lo: Vector2i = a.min(b)
+	return Rect2i(lo, a.max(b) - lo + Vector2i.ONE)
+
+
+# What tearing a building down gives back: {"money": n, "materials": {good: n}}.
+static func refund_of(data: GameDataScript, type_id: String, tier: int) -> Dictionary:
+	var share: float = data.reg_f("demolish_refund")
+	var sum: Dictionary = data.materials_of(type_id).duplicate()
+	if bool(data.building_def(type_id).get("house", false)):
+		for t in range(tier): # the upgrades went into the house too
+			var up: Dictionary = data.region_tier(t).get("upgrade", {})
+			for g in up.keys():
+				sum[g] = float(sum.get(g, 0)) + float(up[g])
+	var back: Dictionary = {}
+	for g2 in sum.keys():
+		var n: int = roundi(float(sum[g2]) * share)
+		if n > 0:
+			back[g2] = n
+	return {"money": roundi(float(data.building_def(type_id).get("cost", 0)) * share), "materials": back}
 
 
 # Where a new town may stand: dry land, no road, clear of every rival's radius.
@@ -174,6 +289,8 @@ static func found_reason(map: CityMapScript, data: GameDataScript, halls: Array,
 				return "ратуша строится на суше"
 			if map.is_road(t):
 				return "здесь дорога"
+			if map.trader_at(t) >= 0:
+				return "здесь поселение купца"
 	var r: Vector2 = hall_radii(data, "town_hall", 1)
 	return overlap_reason(halls, pid, rect_center(rect), r.y, map)
 
@@ -183,6 +300,8 @@ static func road_tile_reason(map: CityMapScript, t: Vector2i) -> String:
 		return "дорогу в море не проложить"
 	if map.is_road(t):
 		return "здесь уже дорога"
+	if map.trader_at(t) >= 0:
+		return "здесь поселение купца: дорога подходит к нему с любой стороны"
 	return ""
 
 
@@ -221,9 +340,113 @@ static func storages_in(state: WorldStateScript, pid: int, region: int) -> Array
 	var out: Array[WorldStateScript.BuildingState] = []
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner == pid and not b.under and not b.blueprint and b.district == region and bool(state.data.building_def(b.type_id).get("storage_all", false)):
+		if b.owner == pid and b.pool == b.id and b.district == region: # one building speaks for the whole town
 			out.append(b)
 	return out
+
+
+# Town hall first, then mini halls, then warehouses.
+static func _storage_rank(state: WorldStateScript, b: WorldStateScript.BuildingState) -> int:
+	return int({"town": 0, "mini": 1}.get(str(state.data.building_def(b.type_id).get("hall", "")), 2))
+
+
+# The town hall, mini town halls and warehouses of one region that a road connects share one stock: the
+# very same dictionaries. A warehouse is only a nearer place to unload. Call after anything that
+# changes roads or storehouses, and after loading a match. `pool` is the id of the hall in charge.
+static func refresh_pools(state: WorldStateScript) -> void:
+	var all: Array[WorldStateScript.BuildingState] = []
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if not b.under and not b.blueprint and bool(state.data.building_def(b.type_id).get("storage_all", false)):
+			all.append(b)
+	all.sort_custom(func(a: WorldStateScript.BuildingState, c: WorldStateScript.BuildingState) -> bool:
+		var ra: int = _storage_rank(state, a)
+		var rc: int = _storage_rank(state, c)
+		return a.id < c.id if ra == rc else ra < rc)
+	var heads: Array[WorldStateScript.BuildingState] = []
+	var claimed: Dictionary = {} # pools whose head is gone -> already taken over
+	for b2 in all:
+		# Whose goods are in b2.stock: its own, or a copy / reference of the old head's.
+		var owns: bool = b2.pool == -1 or b2.pool == b2.id
+		if not owns and not state.buildings.has(b2.pool) and not claimed.has(b2.pool):
+			claimed[b2.pool] = true
+			owns = true
+		var goods: Dictionary = b2.stock if owns else {}
+		var head: WorldStateScript.BuildingState = null
+		for h in heads:
+			if h.owner == b2.owner and h.district == b2.district and state.map.same_network(h.access, b2.access):
+				head = h
+				break
+		if head == null:
+			b2.stock = goods
+			b2.reserved_in = {}
+			b2.reserved_out = {}
+			b2.pool = b2.id if _storage_rank(state, b2) < 2 else -1 # a warehouse without a hall waits for a road
+			if b2.pool >= 0:
+				heads.append(b2)
+			continue
+		if not is_same(goods, head.stock):
+			for g in goods.keys():
+				head.stock[g] = head.stock_of(str(g)) + int(goods[g])
+		b2.stock = head.stock
+		b2.reserved_in = head.reserved_in
+		b2.reserved_out = head.reserved_out
+		b2.pool = head.id
+	# Reservations start again from what the trucks are doing.
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		if t.is_idle():
+			continue
+		var src: WorldStateScript.BuildingState = state.building(t.source_id)
+		var dst: WorldStateScript.BuildingState = state.building(t.dest_id)
+		if t.phase == "to_source" and src != null and all.has(src):
+			src.reserved_out[t.good] = int(src.reserved_out.get(t.good, 0)) + t.amount
+		if dst != null and all.has(dst):
+			dst.reserved_in[t.good] = int(dst.reserved_in.get(t.good, 0)) + t.amount
+
+
+# Before a storehouse goes: its trucks turn to the nearest one that shares the stock.
+static func redirect_trucks(state: WorldStateScript, gone: WorldStateScript.BuildingState) -> void:
+	var next: WorldStateScript.BuildingState = null
+	var best: int = 1 << 30
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b != gone and b.pool >= 0 and b.pool == gone.pool:
+			var d: int = state.map.road_distance(b.access, gone.access)
+			if d < best:
+				best = d
+				next = b
+	if next == null:
+		return
+	for t_var in state.trucks.values():
+		var t: WorldStateScript.TruckState = t_var
+		if t.source_id == gone.id:
+			t.source_id = next.id
+			if t.phase == "to_source":
+				Logistics._set_path(state, t, next.access)
+		if t.dest_id == gone.id:
+			t.dest_id = next.id
+			if t.phase == "to_dest":
+				Logistics._set_path(state, t, next.access)
+
+
+# Puts goods into the region's stock, as far as there is room.
+static func give(state: WorldStateScript, pid: int, region: int, materials: Dictionary) -> void:
+	for g in materials.keys():
+		var left: int = int(materials[g])
+		for s in storages_in(state, pid, region):
+			var n: int = clampi(state.free_space(s, str(g)), 0, left)
+			if n > 0:
+				s.stock[g] = s.stock_of(str(g)) + n
+				left -= n
+
+
+# A finished building: its town and, for a storehouse, the shared stock.
+static func settle(state: WorldStateScript, b: WorldStateScript.BuildingState) -> void:
+	if not state.data.building_def(b.type_id).has("hall"):
+		b.district = maxi(0, town_region(state.map, halls_of_state(state), b.owner, b.tile))
+	if bool(state.data.building_def(b.type_id).get("storage_all", false)):
+		refresh_pools(state)
 
 
 static func goods_in(state: WorldStateScript, pid: int, region: int) -> Dictionary:
@@ -240,7 +463,7 @@ static func materials_reason(state: WorldStateScript, pid: int, region: int, mat
 	if materials.is_empty():
 		return ""
 	if storages_in(state, pid, region).is_empty():
-		return "в этом регионе нет вашего склада — материалы берутся со складов региона (ратуша, мини-ратуша, склад)"
+		return "в этом регионе нет вашей ратуши: материалы берутся из её хранилища"
 	var have: Dictionary = goods_in(state, pid, region)
 	var short: PackedStringArray = []
 	for g in materials.keys():
@@ -249,7 +472,7 @@ static func materials_reason(state: WorldStateScript, pid: int, region: int, mat
 			short.append("%s %d/%d" % [str((state.data.goods.get(g, {}) as Dictionary).get("name", g)).to_lower(), int(have.get(g, 0)), need])
 	if short.is_empty():
 		return ""
-	return "не хватает на складах региона: " + ", ".join(short) + " — произведите или купите у торговца"
+	return "не хватает в хранилище: " + ", ".join(short) + " — произведите или купите у купца"
 
 
 # Takes goods from the region's storehouses (call materials_reason first).
@@ -275,13 +498,7 @@ static func refresh_access(state: WorldStateScript) -> void:
 		if b.under:
 			continue
 		var rect: Rect2i = Rect2i(b.tile, b.size)
-		b.access = state.map.front_access(rect, b.rot)
-		if b.access.x < 0 and bool(state.data.building_def(b.type_id).get("any_access", false)):
-			for r in range(4):
-				var a: Vector2i = state.map.front_access(rect, r)
-				if a.x >= 0:
-					b.access = a
-					break
+		b.access = state.map.any_access(rect, b.rot)
 	state.nets_dirty = true # underground rooms take the street door of their hatch
 	for t_var in state.trucks.values():
 		var t: WorldStateScript.TruckState = t_var
@@ -290,6 +507,7 @@ static func refresh_access(state: WorldStateScript) -> void:
 			if hall != null and hall.access.x >= 0:
 				t.tile = hall.access
 				t.pos = Vector2(t.tile)
+	refresh_pools(state)
 
 
 # ---------------------------------------------------------------- houses
@@ -302,7 +520,31 @@ static func house_capacity(state: WorldStateScript, tier: int) -> float:
 	return float(state.data.region_tier(tier).get("capacity", 4))
 
 
-# All needs of a tier: goods (with per-resident rates) and services.
+# Needs by choice of a tier: services, then goods sold by your speakeasies.
+static func tier_options(data: GameDataScript, tier: int) -> Array[String]:
+	var out: Array[String] = []
+	for s in data.region_tier(tier).get("optional", []):
+		out.append(str(s))
+	for g in (data.region_tier(tier).get("luxury", {}) as Dictionary).keys():
+		out.append(str(g))
+	return out
+
+
+# What the needs by choice bring this house now: {"tax", "happy", "room"} (shared with the client).
+static func optional_bonus(data: GameDataScript, tier: int, needs: Dictionary) -> Dictionary:
+	var all: Dictionary = data.reg_dict("optional_bonus")
+	var out: Dictionary = {"tax": 0.0, "happy": 0.0, "room": 0}
+	for need in tier_options(data, tier):
+		var part: Dictionary = all.get(need, {})
+		var share: float = float(needs.get(need, 0.0))
+		out["tax"] = float(out["tax"]) + float(part.get("tax", 0.0)) * share
+		out["happy"] = float(out["happy"]) + float(part.get("happy", 0.0)) * share
+		if share > 0.9:
+			out["room"] = int(out["room"]) + int(part.get("room", 0))
+	return out
+
+
+# What a tier must have: goods (with per-resident rates) and services.
 static func tier_needs(data: GameDataScript, tier: int) -> Array[String]:
 	var out: Array[String] = []
 	for g in (data.region_tier(tier).get("goods", {}) as Dictionary).keys():
@@ -373,13 +615,13 @@ static func hall_upgrade_reason(state: WorldStateScript, b: WorldStateScript.Bui
 # its own old tiles counted as free. Town halls stay where the town was founded.
 static func move_reason(state: WorldStateScript, b: WorldStateScript.BuildingState, anchor: Vector2i, rot: int) -> String:
 	var def: Dictionary = state.data.building_def(b.type_id)
-	if b.under or def.has("hall"):
+	if b.under or (def.has("hall") and not b.blueprint):
 		return "ратушу и подвалы не переносят"
 	if rot < 0 or rot > 3 or not state.map.in_bounds(anchor):
 		return "здесь нельзя"
-	var halls: Array = halls_of_state(state)
+	var halls: Array = plan_halls(state, b.owner) if b.blueprint else halls_of_state(state)
 	var rect: Rect2i = state.map.footprint(anchor, state.data.building_size(b.type_id), rot)
-	var reason: String = site_reason(state.map, state.data, halls, b.owner, b.type_id, rect, rot)
+	var reason: String = site_reason(state.map, state.data, halls, b.owner, b.type_id, rect, rot, b.blueprint)
 	if reason != "":
 		return reason
 	for y in range(rect.position.y, rect.end.y):
@@ -398,7 +640,7 @@ static func move_building(state: WorldStateScript, b: WorldStateScript.BuildingS
 	b.tile = rect.position
 	b.size = rect.size
 	b.rot = rot
-	b.district = maxi(0, state.map.district_at(anchor))
+	b.district = maxi(0, town_region(state.map, halls_of_state(state), b.owner, b.tile))
 	for y2 in range(rect.position.y, rect.end.y):
 		for x2 in range(rect.position.x, rect.end.x):
 			state.tile_to_building[Vector2i(x2, y2)] = b.id
@@ -412,6 +654,31 @@ static func update(state: WorldStateScript) -> void:
 	RegionsTrade.serve_luxury(state) # before _houses: taxes count the moonshine bonus
 	_houses(state)
 	RegionsTrade.update(state)
+
+
+# The player's money per minute right now. Taxes and upkeep are the current rates, so a new building shows
+# at once; trade comes and goes, so it is what the last minute brought. One-off spending is left out.
+static func flow(state: WorldStateScript, pid: int) -> Dictionary:
+	var data: GameDataScript = state.data
+	var taxes: float = 0.0
+	var upkeep: float = 0.0
+	for b_var in state.buildings.values():
+		var b: WorldStateScript.BuildingState = b_var
+		if b.owner != pid or b.blueprint:
+			continue
+		taxes += b.tax_per_min
+		upkeep += float(data.building_def(b.type_id).get("upkeep_per_min", 0.0)) * (data.bal_f("paused_upkeep_factor") if b.paused else 1.0)
+	var out: Dictionary = {
+		"taxes": roundi(taxes), "buildings": -roundi(upkeep), "trucks": -roundi(float(state.trucks_of(pid)) * data.bal_f("truck_upkeep_per_min")),
+		"stores": roundi(state.stat_last_minute(pid, "sales")), "trade": roundi(state.stat_last_minute(pid, "trade")) - roundi(state.stat_last_minute(pid, "imports")),
+		"laundered": roundi(state.stat_last_minute(pid, "laundered")),
+	}
+	var net: int = 0
+	for k in out.keys():
+		net += int(out[k])
+	out["net"] = net
+	out["once"] = roundi(state.stat_last_minute(pid, "construction"))
+	return out
 
 
 # Hands per resident tier come from the player's own houses; older buildings keep their people first.
@@ -485,8 +752,9 @@ static func _houses(state: WorldStateScript) -> void:
 			if int(s[0]) == h.owner and here.distance_to(s[2] as Vector2) <= float(s[3]):
 				reached[str(s[1])] = true
 		h.covered = reached.has("market")
-		for need in data.region_tier(h.tier).get("services", []):
-			h.needs[str(need)] = 1.0 if reached.has(str(need)) else 0.0
+		for part in ["services", "optional"]:
+			for need in data.region_tier(h.tier).get(part, []):
+				h.needs[str(need)] = 1.0 if reached.has(str(need)) else 0.0
 		if not h.covered:
 			continue
 		var goods: Dictionary = data.region_tier(h.tier).get("goods", {})
@@ -555,8 +823,9 @@ static func _houses(state: WorldStateScript) -> void:
 		for need2 in tier.get("services", []):
 			total += float(h2.needs.get(str(need2), 0.0))
 			count += 1
-		h2.happiness = total / float(maxi(1, count))
-		var cap: float = house_capacity(state, h2.tier)
+		var extra: Dictionary = optional_bonus(data, h2.tier, h2.needs)
+		h2.happiness = minf(1.0, total / float(maxi(1, count)) + float(extra["happy"]))
+		var cap: float = house_capacity(state, h2.tier) + float(extra["room"])
 		var target: float = maxf(1.0, cap * (min_fill + (1.0 - min_fill) * h2.happiness))
 		h2.residents = move_toward(h2.residents, target, step)
 		# Riots only where a market reaches the house and still brings too little, after a grace period.
@@ -568,18 +837,20 @@ static func _houses(state: WorldStateScript) -> void:
 		h2.status_good = ""
 		h2.tax_per_min = 0.0
 		if not h2.riot:
-			var lux: float = 1.0 + data.reg_f("luxury_tax_bonus") * RegionsTrade.luxury_share(data, h2) if data.regions.has("luxury_tax_bonus") else 1.0
+			var lux: float = 1.0 + float(extra["tax"])
 			h2.tax_per_min = h2.residents * float(tier.get("tax", 1.0)) * (tax_floor + (1.0 - tax_floor) * h2.happiness) * lux
 			taxes[h2.owner] += h2.tax_per_min / 60.0
 	for p in state.players:
 		if not p.active:
 			continue
-		p.tax_debt += taxes[p.player_id]
-		var whole2: int = floori(p.tax_debt)
-		if whole2 > 0:
-			p.tax_debt -= float(whole2)
-			p.money += whole2
-			state.add_stat(p.player_id, "taxes", float(whole2))
+		# Taxes and upkeep meet first: only what is left moves the money, up or down.
+		p.tax_debt += taxes[p.player_id] - p.upkeep_debt
+		state.add_stat(p.player_id, "taxes", taxes[p.player_id])
+		state.add_stat(p.player_id, "upkeep", p.upkeep_debt)
+		p.upkeep_debt = 0.0
+		var whole2: int = int(p.tax_debt)
+		p.tax_debt -= float(whole2)
+		p.money += whole2
 		if rioting[p.player_id] > 0 and state.tick_number - p.riot_event_tick > state.data.tick_rate * 60:
 			p.riot_event_tick = state.tick_number
 			state.push_event(p.player_id, "riot", {"houses": rioting[p.player_id]})

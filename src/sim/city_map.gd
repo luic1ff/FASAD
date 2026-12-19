@@ -35,6 +35,7 @@ var deposit: PackedByteArray = PackedByteArray() # 0 none, else 1 + index into d
 var deposit_kinds: Array[String] = []
 var region_resources: Array = [] # region -> Array[String] crops that grow only there
 var region_deposits: Array = [] # region -> Array[String] mineral kinds placed there
+var traders: Array[Vector2i] = [] # centres of the neutral trader's settlements, 3x3 tiles each (trader.gd)
 var town_sites: Array[Vector2i] = [] # region -> the recommended place for a town hall
 var world_seed: int = 0
 var world_report: Dictionary = {} # what world_gen.gd measured (server side)
@@ -162,7 +163,7 @@ func to_blob() -> PackedByteArray:
 		"seed": world_seed, "w": width, "h": height, "terrain": terrain, "regions": regions, "forest": forest,
 		"deposit": deposit, "kinds": deposit_kinds, "names": district_names, "resources": region_resources,
 		"deposits": region_deposits, "sizes": district_sizes, "centers": district_centers,
-		"sites": town_sites, "starts": start_tiles,
+		"sites": town_sites, "starts": start_tiles, "traders": traders,
 	}).compress(FileAccess.COMPRESSION_GZIP)
 
 
@@ -198,6 +199,7 @@ func from_blob(blob: PackedByteArray) -> bool:
 	district_centers.assign(d.get("centers", []))
 	town_sites.assign(d.get("sites", []))
 	start_tiles.assign(d.get("starts", []))
+	traders.assign(d.get("traders", []))
 	_prepare_world()
 	return true
 
@@ -447,6 +449,41 @@ func front_access(rect: Rect2i, rot: int) -> Vector2i:
 			best_d = absf(float(i) - mid)
 			best = cells[i]
 	return best
+
+
+func trader_rect(i: int) -> Rect2i:
+	return Rect2i(traders[i] - Vector2i.ONE, Vector2i(3, 3))
+
+
+# The settlement standing on this tile, -1 = none.
+func trader_at(t: Vector2i) -> int:
+	for i in range(traders.size()):
+		if absi(t.x - traders[i].x) <= 1 and absi(t.y - traders[i].y) <= 1:
+			return i
+	return -1
+
+
+# Every road tile that touches a side of the rect.
+func road_beside(rect: Rect2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for x in range(rect.position.x, rect.end.x):
+		for y in [rect.position.y - 1, rect.end.y]:
+			if is_road(Vector2i(x, y)):
+				out.append(Vector2i(x, y))
+	for y2 in range(rect.position.y, rect.end.y):
+		for x2 in [rect.position.x - 1, rect.end.x]:
+			if is_road(Vector2i(x2, y2)):
+				out.append(Vector2i(x2, y2))
+	return out
+
+
+# «Регионы»: a road on any side serves the building; the front side is only the first choice.
+func any_access(rect: Rect2i, rot: int) -> Vector2i:
+	for i in range(4):
+		var a: Vector2i = front_access(rect, (rot + i) % 4)
+		if a.x >= 0:
+			return a
+	return Vector2i(-1, -1)
 
 
 # "" if the ground allows the rect (ignores other buildings and district rules).

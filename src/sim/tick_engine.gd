@@ -238,6 +238,8 @@ static func _upkeep(state: WorldStateScript) -> void:
 		if not p.active:
 			continue
 		p.upkeep_debt += per_player[p.player_id]
+		if state.is_regions(): # settled against the taxes once a second (regions.gd)
+			continue
 		var whole: int = floori(p.upkeep_debt)
 		if whole > 0:
 			p.upkeep_debt -= float(whole)

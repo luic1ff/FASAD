@@ -318,15 +318,16 @@ func _check_live() -> bool:
 			break
 	if other >= 0:
 		var why: String = Regions.materials_reason(_state, 0, other, {"wood": 2})
-		if why.find("нет вашего склада") < 0:
+		if why.find("нет вашей ратуши") < 0:
 			_fail("no-storehouse reason is unclear: '%s'" % why)
 			return false
 	var lack: String = Regions.materials_reason(_state, 0, region, {"brick": 5})
-	if lack.find("торговц") < 0:
+	if lack.find("купца") < 0:
 		_fail("shortage reason does not say where to get it: '%s'" % lack)
 		return false
 	# Buying from the trader.
 	hall.stock["wood"] = 30
+	_state.data.buildings["trade_post"]["buildable"] = true # only old saves have one now
 	var post: WorldStateScript.BuildingState = _build(0, "trade_post", home + Vector2i(10, 0))
 	if post == null:
 		return false

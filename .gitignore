@@ -6,3 +6,4 @@ _backup_ui
 .idea
 .VSCode/
 FASAD-UI.patch
+*.log

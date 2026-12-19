@@ -18,7 +18,7 @@
     "name": "Склад", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 150, "materials": {"wood": 6}, "upkeep_per_min": 3, "storage": 40, "storage_all": true,
     "color": [0.5, 0.42, 0.3], "height": 1.0,
-    "description": "Ещё один склад: ближе к производству — короче рейсы грузовиков."
+    "description": "Точка доставки: грузовик едет к ближайшей. Хранилище общее с ратушей: места склад не добавляет, но рейсы короче."
   },
   "house": {
     "short": "Дом", "group": "home",
@@ -39,7 +39,7 @@
     "name": "Церковь", "size": [2, 2], "zone": "inner", "service": {"need": "church", "radius": 9},
     "workers": 2, "workforce": 1, "cost": 400, "materials": {"wood": 6, "brick": 8}, "upkeep_per_min": 6, "storage": 0,
     "color": [0.85, 0.82, 0.75], "height": 2.4,
-    "description": "Нужна Рабочим и всем, кто выше."
+    "description": "Не обязательна: Рабочие и Служащие рядом с ней довольнее, платят больше, и в доме помещается ещё один жилец."
   },
   "school": {
     "short": "Школа", "group": "home", "unlock_tier": 3,
@@ -233,10 +233,10 @@
   },
   "saloon": {
     "short": "Бар", "group": "home",
-    "name": "Бар", "size": [2, 1], "zone": "inner", "workers": 2, "workforce": 0,
+    "name": "Бар", "size": [2, 1], "zone": "inner", "service": {"need": "saloon", "radius": 8}, "workers": 2, "workforce": 0,
     "cost": 250, "materials": {"wood": 6}, "upkeep_per_min": 4, "storage": 0, "launder_base_per_min": 60,
     "color": [0.55, 0.3, 0.2], "height": 1.1,
-    "description": "Законный бар. Включите в нём «Отмывание», чтобы грязные деньги стали чистыми. Под баром можно открыть подпольный бар."
+    "description": "Законный бар, не обязателен: Селяне и Рабочие рядом с ним довольнее и платят больше налогов. Включите в нём «Отмывание», чтобы грязные деньги стали чистыми. Под баром можно открыть подпольный бар."
   },
   "general_store": {
     "short": "Магазин", "group": "home",
@@ -246,7 +246,7 @@
     "description": "Продаёт жителям лишний хлеб, одежду и консервы с ваших складов в этом регионе, если там их больше запаса. Выручка — чистые деньги, а ещё через магазин можно отмывать."
   },
   "trade_post": {
-    "short": "Торговец", "group": "hall",
+    "short": "Торговец", "group": "hall", "buildable": false,
     "name": "Торговый пост", "size": [2, 2], "zone": "outer", "workers": 2, "workforce": 0,
     "cost": 300, "materials": {"wood": 8}, "upkeep_per_min": 4, "storage": 30, "trader": true,
     "sells": ["wood", "brick", "bread", "clothes", "canned", "coal", "steel", "glass", "concrete", "corn"],

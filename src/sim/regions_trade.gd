@@ -19,17 +19,6 @@ static func update(state: WorldStateScript) -> void:
 
 # ---------------------------------------------------------------- moonshine for the houses
 
-# Share (0..1) of a house's optional luxuries that its speakeasies keep up with.
-static func luxury_share(data: GameDataScript, h: WorldStateScript.BuildingState) -> float:
-	var lux: Dictionary = data.region_tier(h.tier).get("luxury", {})
-	if lux.is_empty():
-		return 0.0
-	var total: float = 0.0
-	for g in lux.keys():
-		total += float(h.needs.get(str(g), 0.0))
-	return total / float(lux.size())
-
-
 static func _working(state: WorldStateScript, b: WorldStateScript.BuildingState) -> bool:
 	return not b.paused and not b.blueprint and b.staff > 0 and not state.is_sealed(b)
 
@@ -110,7 +99,7 @@ static func storages_in(state: WorldStateScript, pid: int, region: int) -> Array
 	var out: Array[WorldStateScript.BuildingState] = []
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner == pid and not b.under and not b.blueprint and b.district == region and bool(state.data.building_def(b.type_id).get("storage_all", false)):
+		if b.owner == pid and b.pool == b.id and b.district == region: # one per shared stock
 			out.append(b)
 	return out
 
@@ -196,6 +185,28 @@ static func buy_price_of(state: WorldStateScript, good: String) -> int:
 	return maxi(1, ceili(base * float(state.market.get(good, 1.0)) * float(cfg.get("buy_markup", 1.5))))
 
 
+# One unit to or from the trader for the player's money, with the price moving. False = no money.
+static func sell_one(state: WorldStateScript, pid: int, good: String) -> bool:
+	var cfg: Dictionary = state.data.reg_dict("trader")
+	var price: int = price_of(state, good)
+	state.players[pid].money += price
+	state.add_sale_of(pid, state.players[pid].hq_id, "trade", good, price)
+	state.market[good] = maxf(float(cfg.get("min", 0.35)), float(state.market[good]) - float(cfg.get("drop_per_unit", 0.006)))
+	return true
+
+
+static func buy_one(state: WorldStateScript, pid: int, good: String) -> bool:
+	var cfg: Dictionary = state.data.reg_dict("trader")
+	var price: int = buy_price_of(state, good)
+	if state.players[pid].money < price:
+		return false
+	state.players[pid].money -= price
+	state.add_sale_of(pid, state.players[pid].hq_id, "buy", good, price)
+	state.market[good] = minf(float(cfg.get("max", 1.6)), float(state.market[good]) + float(cfg.get("drop_per_unit", 0.006)))
+	return true
+
+
+# Trade posts of matches saved before the settlements came; nobody can build one any more.
 static func _traders(state: WorldStateScript) -> void:
 	var data: GameDataScript = state.data
 	var cfg: Dictionary = data.reg_dict("trader")

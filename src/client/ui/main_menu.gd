@@ -4,6 +4,7 @@ extends Control
 signal resume_requested
 signal scale_changed(value: float)
 
+const TutorialScript = preload("res://src/client/ui/tutorial.gd")
 const GOLD: Color = Color("#f3cf87")
 const PAPER: Color = Color("#fff1d5")
 const INK: Color = Color("#0a2023")
@@ -352,6 +353,12 @@ func _build_settings(value: float, low: float, high: float) -> void:
 	_settings.add_child(_scale_slider)
 	_preview_scale(value)
 	_action(_settings, "Масштаб по умолчанию", func() -> void: _scale_slider.value = 1.0)
+	var teach: CheckButton = CheckButton.new() # «Регионы»: the steps in the left panel
+	teach.text = "Обучение по ходу игры"
+	teach.set_pressed_no_signal(TutorialScript.is_enabled())
+	teach.toggled.connect(func(on: bool) -> void: get_tree().call_group("tutorial", "set_enabled", on))
+	_settings.visibility_changed.connect(func() -> void: teach.set_pressed_no_signal(TutorialScript.is_enabled()))
+	_settings.add_child(teach)
 	_action(_settings, "Звук и музыка", func() -> void: _show_page(_audio_settings, _audio_settings))
 	_headline(_settings, "Управление", 23)
 	var keys: GridContainer = GridContainer.new()

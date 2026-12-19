@@ -9,6 +9,7 @@ extends RefCounted
 const WorldStateScript = preload("res://src/sim/world_state.gd")
 const TickEngine = preload("res://src/sim/tick_engine.gd")
 const Regions = preload("res://src/sim/regions.gd")
+const Trader = preload("res://src/sim/trader.gd")
 const RegionsTrade = preload("res://src/sim/regions_trade.gd")
 
 # Keys allowed in another player's entries. Anything else is a fog-of-war leak.
@@ -146,6 +147,8 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 		if b.owner == viewer:
 			e["stock"] = b.stock.duplicate()
 			e["incoming"] = b.reserved_in.duplicate()
+			if state.is_regions() and bool(state.data.building_def(b.type_id).get("storage_all", false)):
+				e["pool"] = b.pool
 			e["status"] = b.status
 			e["status_good"] = b.status_good
 			e["issue"] = b.logistics_issue
@@ -184,7 +187,14 @@ static func build_snapshot(state: WorldStateScript, viewer: int) -> Dictionary:
 			e["phase"] = t.phase
 			e["good"] = t.good
 			e["cargo"] = t.cargo
-			if t.is_idle():
+			if t.manual:
+				e["slots"] = t.slots.duplicate(true)
+				var stop: Dictionary = Trader.stop_of(state, t)
+				if stop.has("store"):
+					e["store"] = (stop["store"] as WorldStateScript.BuildingState).id
+				elif stop.has("trader"):
+					e["trader"] = int(stop["trader"])
+			elif t.is_idle():
 				idle += 1
 		trucks.append(e)
 	snap["trucks"] = trucks
@@ -198,7 +208,7 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 	var storage: Dictionary = {} # region -> {good: n}
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
-		if b.owner != p.player_id or b.under or not bool(state.data.building_def(b.type_id).get("storage_all", false)):
+		if b.owner != p.player_id or b.pool != b.id:
 			continue
 		var per: Dictionary = storage.get(b.district, {})
 		for g in b.stock.keys():
@@ -206,6 +216,13 @@ static func _regions_private(state: WorldStateScript, p: WorldStateScript.Player
 				per[g] = int(per.get(g, 0)) + b.stock_of(str(g))
 		storage[b.district] = per
 	e["storage"] = storage
+	if not p.road_plans.is_empty():
+		var plans: PackedInt32Array = PackedInt32Array()
+		for t_plan in p.road_plans.keys():
+			plans.append((t_plan as Vector2i).y * state.map.width + (t_plan as Vector2i).x)
+		e["road_plans"] = plans
+	e["storage_cap"] = state.town_capacity(p.player_id)
+	e["flow"] = Regions.flow(state, p.player_id)
 	var wf: Array = []
 	for t in range(state.data.region_tier_count()):
 		wf.append([p.workforce[t], p.workforce_used[t]])

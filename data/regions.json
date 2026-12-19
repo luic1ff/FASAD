@@ -9,7 +9,14 @@
   "tunnel_cost": 60,
   "tunnel_bricks": 4,
   "road_max_per_command": 80,
-  "road_demolish_refund": 0.0,
+  "_storage": "One stock per town: the town hall, mini halls and warehouses of a region share it. Units of each good = storage_base + storage_per_level for every town hall level above 1. demolish_refund / road_demolish_refund = share of money and materials given back.",
+  "storage_base": 50,
+  "storage_per_level": 50,
+  "demolish_refund": 0.5,
+  "road_demolish_refund": 0.5,
+  "build_max_per_command": 60,
+  "_copy": "Largest frame (tiles) copied as plans in one go.",
+  "copy_max_tiles": 900,
   "_people": "A house holds capacity residents of its tier. Residents move towards capacity x (min_fill + (1 - min_fill) x happiness), where happiness = the share of the tier's needs met (goods from your storehouses in the region through a market, services by radius). Taxes per minute = residents x tax x (tax_floor + (1 - tax_floor) x happiness); below riot_below the house riots and pays nothing. Every resident gives workforce_per_resident hands to buildings of its tier.",
   "workforce_per_resident": 0.5,
   "min_fill": 0.25,
@@ -20,26 +27,26 @@
   "satisfaction_window_sec": 45,
   "upgrade_satisfaction": 0.75,
   "upgrade_fill": 0.9,
-  "_tiers": "Resident tiers of this mode, lowest first. needs: goods (consumed per resident per minute) and services (a building of that service within its radius). upgrade: materials to raise a house from this tier to the next.",
+  "_tiers": "Resident tiers of this mode, lowest first. A tier keeps two needs of the tier below and adds two of its own. Must have: goods (consumed per resident per minute) and services (a building of that service within its radius). By choice: optional (services) and luxury (goods sold by your speakeasies), see optional_bonus. A market must reach the house for any goods; for the first tier it also counts as a need, or a new village would never get enough hands to bake its first bread. upgrade: materials to raise a house from this tier to the next.",
   "tiers": [
     {
       "name": "Селяне", "capacity": 4, "tax": 1.0, "color": [0.75, 0.62, 0.42],
-      "goods": {"bread": 0.05, "clothes": 0.03}, "services": ["market"], "luxury": {"moonshine": 0.25},
+      "goods": {"bread": 0.05, "clothes": 0.03}, "services": ["market"], "optional": ["saloon"], "luxury": {"moonshine": 0.25},
       "upgrade": {"wood": 3}
     },
     {
       "name": "Рабочие", "capacity": 8, "tax": 1.6, "color": [0.8, 0.62, 0.45],
-      "goods": {"bread": 0.05, "clothes": 0.03, "canned": 0.04, "coal": 0.02}, "services": ["market", "church"], "luxury": {"moonshine": 0.3},
+      "goods": {"bread": 0.05, "clothes": 0.03, "canned": 0.04, "coal": 0.02}, "optional": ["church", "saloon"],
       "upgrade": {"brick": 2, "steel": 1}
     },
     {
       "name": "Служащие", "capacity": 12, "tax": 2.6, "color": [0.55, 0.75, 0.95],
-      "goods": {"bread": 0.04, "clothes": 0.04, "canned": 0.04, "coal": 0.02, "soda": 0.03}, "services": ["market", "church", "school"],
+      "goods": {"canned": 0.04, "coal": 0.02, "soda": 0.03}, "services": ["school"], "optional": ["church"], "luxury": {"moonshine": 0.25},
       "upgrade": {"steel": 2, "concrete": 1, "glass": 1}
     },
     {
       "name": "Богачи", "capacity": 16, "tax": 4.0, "color": [1.0, 0.82, 0.4],
-      "goods": {"bread": 0.03, "clothes": 0.05, "canned": 0.03, "coal": 0.02, "soda": 0.04, "cigars": 0.03}, "services": ["market", "church", "school", "theatre"]
+      "goods": {"soda": 0.04, "cigars": 0.03}, "services": ["school", "theatre"], "luxury": {"moonshine": 0.3}
     }
   ],
   "_halls": "Town hall levels: r_in = housing radius, r_out = radius for everything else (tiles from the hall's centre), minis = how many mini town halls you may own. upgrade = materials for the next level, need_houses = how many houses of need_tier (0 = Селяне) you must have. Radii of different players never overlap.",
@@ -66,11 +73,18 @@
   "underground_rooms": ["mash_vat", "still", "speakeasy", "stash"],
   "basement_overrides": {"speakeasy": {"front": ["saloon"], "sells": ["moonshine"]}},
   "speakeasy_radius": 12,
-  "luxury_tax_bonus": 0.35,
+  "_optional_bonus": "What a need by choice gives a house that has it: tax = share of taxes on top, happy = happiness on top (up to 1), room = more residents.",
+  "optional_bonus": {
+    "saloon": {"tax": 0.15, "happy": 0.1, "room": 1},
+    "church": {"tax": 0.1, "happy": 0.15, "room": 1},
+    "moonshine": {"tax": 0.35, "happy": 0.1, "room": 0}
+  },
   "luxury_price": {"moonshine": 12},
   "_store": "A general store sells goods from your storehouses in its region to residents when there are more than keep units: sell_per_min units per minute at the trader's base price x price_factor. Its takings count for laundering.",
   "store": {"goods": ["bread", "clothes", "canned"], "keep": 15, "sell_per_min": 6, "price_factor": 0.8},
-  "_trader": "Neutral trader (trade posts): buys the goods listed in goods at base x market and sells them at base x market x buy_markup straight into your storehouse in the post's region. The market factor is shared by all players: every unit sold lowers it by drop_per_unit (down to min), every unit bought raises it (up to max); it drifts back to start by recover_per_min.",
+  "_truck_slot": "Units of one good in each of the two slots of a truck driven by hand.",
+  "truck_slot": 20,
+  "_trader": "Neutral trader: settlements on the map where trucks driven by hand sell the goods listed in goods at base x market and buy them at base x market x buy_markup. The market factor is shared by all players: every unit sold lowers it by drop_per_unit (down to min), every unit bought raises it (up to max); it drifts back to start by recover_per_min.",
   "trader": {
     "goods": {"wood": 5, "brick": 9, "bread": 6, "clothes": 10, "canned": 11, "coal": 7, "steel": 16, "glass": 14, "concrete": 12, "corn": 3},
     "max": 1.6, "min": 0.35, "start": 1.0, "drop_per_unit": 0.006, "recover_per_min": 0.05, "sell_per_sec": 1, "buy_per_sec": 1, "buy_markup": 1.5

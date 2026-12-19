@@ -293,6 +293,60 @@
       "bus": "SFX",
       "cooldown": 0.16
     },
+    "command.build_area": {
+      "pool": "tools",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.demolish_area": {
+      "pool": "stones",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.upgrade_area": {
+      "pool": "tools",
+      "db": -12,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.copy_area": {
+      "pool": "tools",
+      "db": -16,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.truck_go": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.truck_cargo": {
+      "pool": "tools",
+      "db": -14,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.truck_back": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.lawyer": {
+      "pool": "tools",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
+    "command.scapegoat": {
+      "pool": "stones",
+      "db": -18,
+      "bus": "SFX",
+      "cooldown": 0.16
+    },
     "command.demolish": {
       "pool": "stones",
       "db": -14,

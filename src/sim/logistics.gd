@@ -24,7 +24,7 @@ static func _dispatch_player(state: WorldStateScript, pid: int) -> void:
 	var idle: Array[WorldStateScript.TruckState] = []
 	for t_var in state.trucks.values():
 		var t: WorldStateScript.TruckState = t_var
-		if t.owner == pid and t.is_idle():
+		if t.owner == pid and t.is_idle() and not t.manual:
 			idle.append(t)
 
 	# 0) «Регионы»: standing routes between your storehouses come first
@@ -124,6 +124,9 @@ static func _routes(state: WorldStateScript, pid: int, idle: Array[WorldStateScr
 		var good: String = str(r["good"])
 		if src == null or dst == null or src.owner != pid or dst.owner != pid or src.blueprint or dst.blueprint:
 			continue
+		if src.pool >= 0 and src.pool == dst.pool: # a road joined them: one stock now
+			r["issue"] = ""
+			continue
 		if src.access.x < 0 or dst.access.x < 0 or not state.map.same_network(src.access, dst.access):
 			r["issue"] = "no_road"
 			continue
@@ -187,9 +190,18 @@ static func _best_storage(state: WorldStateScript, src: WorldStateScript.Buildin
 	var best: WorldStateScript.BuildingState = null
 	var best_dist: int = 1 << 30
 	var min_load: int = state.data.bal_i("min_truck_load")
+	var at_home: bool = false # «Регионы»: goods stay in their own town; only routes carry them to another
+	if state.is_regions():
+		for h_var in state.buildings.values():
+			var h: WorldStateScript.BuildingState = h_var
+			if h.owner == src.owner and h.pool >= 0 and h.district == src.district:
+				at_home = true
+				break
 	for b_var in state.buildings.values():
 		var b: WorldStateScript.BuildingState = b_var
 		if b.owner != src.owner or b.blueprint or not state.data.is_storage(b.type_id) or b.access.x < 0 or (b.net >= 0 and b.net == src.net):
+			continue
+		if state.is_regions() and (b.pool < 0 or (at_home and b.district != src.district)):
 			continue
 		if state.free_space(b, good) < min_load:
 			continue
@@ -280,6 +292,11 @@ static func move_trucks(state: WorldStateScript) -> void:
 
 
 static func _arrive(state: WorldStateScript, t: WorldStateScript.TruckState) -> void:
+	if t.phase == "manual": # an order of the player: stop and wait
+		t.phase = ""
+		t.path_index = 0
+		t.seg_progress = 0.0
+		return
 	var source: WorldStateScript.BuildingState = state.building(t.source_id)
 	var dest: WorldStateScript.BuildingState = state.building(t.dest_id)
 	if t.phase == "to_source":
@@ -303,7 +320,7 @@ static func _arrive(state: WorldStateScript, t: WorldStateScript.TruckState) -> 
 			state.push_event(t.owner, "cargo_lost", {"good": t.good, "amount": t.cargo})
 			_clear_job(t)
 			return
-		var space: int = state.data.storage_of(dest.type_id) - dest.stock_of(t.good)
+		var space: int = state.capacity(dest) - dest.stock_of(t.good)
 		var delivered: int = mini(t.cargo, maxi(0, space))
 		dest.stock[t.good] = dest.stock_of(t.good) + delivered
 		_release(dest, "in", t.good, t.amount)

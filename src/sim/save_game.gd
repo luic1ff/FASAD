@@ -9,6 +9,8 @@ const WorldStateScript = preload("res://src/sim/world_state.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 const MatchOptions = preload("res://src/sim/match_options.gd")
+const Regions = preload("res://src/sim/regions.gd")
+const Trader = preload("res://src/sim/trader.gd")
 
 const FORMAT: int = 1
 const MAX_BYTES: int = 256 * 1024 * 1024
@@ -101,6 +103,10 @@ static func load_world(bytes: PackedByteArray) -> WorldStateScript:
 		var d: WorldStateScript.DistrictState = WorldStateScript.DistrictState.new()
 		_restore(d, f)
 		state.districts.append(d)
+	if state.is_regions():
+		if state.map.traders.is_empty(): # saved before the settlements came
+			state.map.traders = Trader.place(state.map, clampi(roundi(float(state.map.district_count()) / 3.0), 2, 4), state.tile_to_building)
+		Regions.refresh_pools(state) # the towns share their stock by reference again
 	state._dug_cache.clear()
 	state.nets_dirty = true
 	if state.players.size() != state.map.start_tiles.size() or state.districts.size() != state.map.district_count():

@@ -256,6 +256,7 @@ func _initialize() -> void:
 
 	# The neutral trader: only what you put on sale, a reserve stays in the storehouse, the price
 	# drops for everyone.
+	_state.data.buildings["trade_post"]["buildable"] = true # only old saves have one now
 	var post: WorldStateScript.BuildingState = _build(0, "trade_post", home + Vector2i(11, -6))
 	if post == null:
 		return
@@ -278,18 +279,12 @@ func _initialize() -> void:
 		_fail("a glut should lower the trader's price for the rival too: %d -> %d (factor %.2f)" % [price0, price1, float(_state.market["wood"])])
 		return
 
-	# A route: trucks keep a second storehouse stocked from the town hall.
+	# Hall and warehouse of one town share their stock: no route between them (see sim_regions_town_test).
 	var wh: WorldStateScript.BuildingState = _build(0, "warehouse", home + Vector2i(-10, 5))
 	if wh == null:
 		return
-	if not _ok(0, "set_route", {"x": hall.tile.x, "y": hall.tile.y, "x2": wh.tile.x, "y2": wh.tile.y, "good": "bread", "target": 12}):
-		return
-	_run(60)
-	if wh.stock_of("bread") < 6:
-		_fail("route should carry bread to the warehouse, it has %d" % wh.stock_of("bread"))
-		return
-	if not _ok(0, "set_route", {"x": hall.tile.x, "y": hall.tile.y, "x2": wh.tile.x, "y2": wh.tile.y, "good": "bread", "target": 0}) or not _state.players[0].routes.is_empty():
-		_fail("target 0 should remove the route")
+	if bool(_cmd(0, "set_route", {"x": hall.tile.x, "y": hall.tile.y, "x2": wh.tile.x, "y2": wh.tile.y, "good": "bread", "target": 12}).get("ok", false)):
+		_fail("a route inside one shared stock")
 		return
 
 	# A crate in a rival's building: dirty money, heat for the victim, no name, a cooldown.

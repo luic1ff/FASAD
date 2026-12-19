@@ -59,6 +59,7 @@ var _right: Dictionary = {"production": 0, "storage": 2, "people": 1} # tab -> p
 var _tab_btns: Dictionary = {}
 var _filter_btns: Dictionary = {}
 var _halls_box: VBoxContainer
+var _goal: Label # the goal of the match
 var _head: Label
 var _head_sub: Label
 var _go_btn: Button
@@ -276,6 +277,10 @@ func _build() -> void:
 
 	var top: HBoxContainer = HBoxContainer.new()
 	col.add_child(top)
+	_goal = _label("", 15)
+	_goal.add_theme_color_override("font_color", MUTED)
+	_goal.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_goal)
 	var balance: Control = Control.new()
 	balance.custom_minimum_size = Vector2(40, 0)
 	top.add_child(balance)
@@ -451,6 +456,7 @@ func _fly(tile: Vector2i) -> void:
 
 
 func _refresh() -> void:
+	_goal.text = str(_hud.call("goal_text"))
 	for k in _tab_btns.keys():
 		_mark(_tab_btns[k], k == _tab, Color("#1c3a40"))
 	for f in _filter_btns.keys():
@@ -637,8 +643,8 @@ func _storage() -> void:
 	_col("name", "Товар", 206.0, "", HORIZONTAL_ALIGNMENT_LEFT)
 	_col("stock", "На складе", 170.0, "Запас и вместимость складов")
 	_col("trend", "Тренд", 66.0, "Как меняется запас за минуту при нынешнем производстве и спросе")
-	_col("price", "Цена", 52.0, "Сколько сейчас платит нейтральный торговец за штуку")
-	_col("sold", "Выручка", 66.0, "Продано магазинами и торговыми постами за последнюю минуту")
+	_col("price", "Цена", 52.0, "Сколько сейчас платит купец за штуку")
+	_col("sold", "Выручка", 66.0, "Продано в магазинах и купцу за последнюю минуту")
 	var rows: Array[String] = _good_rows(func(g: String) -> float:
 		var v: Array = _good_data(g)
 		match _sort:
@@ -716,7 +722,7 @@ func _routes() -> void:
 
 func _trade() -> void:
 	var any: bool = false
-	for part in [["store", "Магазины — жителям"], ["trade", "Торговые посты — торговцу"], ["buy", "Куплено у торговца"]]:
+	for part in [["store", "Магазины — жителям"], ["trade", "Продано купцу"], ["buy", "Куплено у купца"]]:
 		var sold: Dictionary = _sales(str(part[0]))
 		var goods: Array = sold.keys().filter(func(g: Variant) -> bool: return _good == "" or str(g) == _good)
 		if goods.is_empty():
@@ -729,8 +735,7 @@ func _trade() -> void:
 	if not any:
 		_side.add_child(_note("За последнюю минуту торговли не было."))
 	if _good != "" and _price(_good) > 0:
-		var posts: int = int((_report.get("on_sale", {}) as Dictionary).get(_good, 0))
-		_side.add_child(_note("Торговец платит $%d за штуку. Выставлено в торговых постах: %s." % [_price(_good), str(posts) if posts > 0 else "нигде"]))
+		_side.add_child(_note("Купец платит $%d за штуку." % _price(_good)))
 
 
 func _pick_good(good: String) -> void:
@@ -753,7 +758,7 @@ func _finance() -> void:
 		taxes += float(t[6])
 		payers += int(t[0])
 	var income: Array = [["taxes", "Налоги", "%d дом." % payers, taxes]]
-	for part in [["store", "Магазины"], ["trade", "Торговые посты"]]:
+	for part in [["store", "Магазины"], ["trade", "Продажи купцу"]]:
 		var units: int = 0
 		var money: float = 0.0
 		for row in _sales(str(part[0])).values():
@@ -775,7 +780,7 @@ func _finance() -> void:
 			upkeep[type_id] = [int(old[0]) + int(u[0]), float(old[1]) + float(u[1])]
 			count += int(u[0])
 			cost += float(u[1])
-	var expense: Array = [["upkeep", "Содержание зданий", "%d шт." % count, cost], ["buy", "Закупки у торговца", "%d шт." % bought, spent]]
+	var expense: Array = [["upkeep", "Содержание зданий", "%d шт." % count, cost], ["buy", "Закупки у купца", "%d шт." % bought, spent]]
 	if _hall < 0: # shared by all towns
 		income.append(["laundered", "Отмытые деньги", "", float(_report.get("laundered", 0))])
 		expense.append(["trucks", "Грузовики", "%d шт." % int(_report["trucks"][0]), float(_report["trucks"][1])])
@@ -898,7 +903,7 @@ func _people() -> void:
 		var homes: int = int(tiers[_tier][0])
 		if homes == 0:
 			_side.add_child(_note("Таких домов здесь пока нет. Вот что им понадобится:"))
-		for need in Regions.tier_needs(_data, _tier):
+		for need in Regions.tier_needs(_data, _tier) + Regions.tier_options(_data, _tier):
 			var frac: float = float((tiers[_tier][7] as Dictionary).get(need, 0.0)) / float(maxi(1, homes))
 			var row2: HBoxContainer = HBoxContainer.new()
 			row2.add_theme_constant_override("separation", 8)

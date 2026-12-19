@@ -5,6 +5,7 @@ extends Control
 # kind: "good" | "tier" | "money" | "people" | "ui"; key: good id, tier index or tool name.
 
 const ICON_DIR: String = "res://assets/icons/"
+const DEPOSIT_ICONS: Dictionary = {"iron": "iron_ore"} # deposit kind -> good with an icon
 const ALIASES: Dictionary = {"tobacco": "cigars", "moonshine": "soda", "liquor": "soda", "whiskey": "soda", "mash": "soda", "raw_whiskey": "soda"}
 
 var kind: String = "good"

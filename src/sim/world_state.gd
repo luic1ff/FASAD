@@ -2,6 +2,7 @@ extends RefCounted
 # Whole simulation state of one match. Pure data + small helpers, no scene tree.
 # Load with preload("res://src/sim/world_state.gd") as WorldStateScript.
 
+const Trader = preload("res://src/sim/trader.gd")
 const GameDataScript = preload("res://src/sim/game_data.gd")
 const CityMapScript = preload("res://src/sim/city_map.gd")
 const MatchOptions = preload("res://src/sim/match_options.gd")
@@ -23,6 +24,7 @@ class PlayerState:
 	var active: bool = false
 	var money: int = 0
 	var dirty: int = 0 # cash from basements: bribes and basements only, until laundered
+	var road_plans: Dictionary = {} # «Регионы»: tiles of roads drawn on paper (Vector2i -> true), seen only by their owner
 	var upkeep_debt: float = 0.0 # fractional upkeep not yet charged
 	var wage_debt: float = 0.0 # fractional wages not yet paid
 	var hq_id: int = -1
@@ -92,6 +94,7 @@ class BuildingState:
 	var blueprint: bool = false
 	# «Регионы» MVP: a trade post's orders (good -> units to keep in your storehouses); a store's fractional sales.
 	var trade: Dictionary = {}
+	var pool: int = -1 # «Регионы» storehouse: id of the hall whose stock it shares (regions.gd), -1 = cut off
 	var trade_buy: Dictionary = {} # trade post: good -> keep your storehouses in this region topped up to this
 	var store_acc: float = 0.0
 	var work_load: float = 0.0 # «Регионы» statistics: smoothed share of the time a workshop works, 0..1
@@ -122,6 +125,8 @@ class TruckState:
 	var good: String = ""
 	var amount: int = 0 # reserved amount for this job
 	var cargo: int = 0 # actually loaded
+	var manual: bool = false # driven by the player (trader.gd): the dispatcher leaves it alone
+	var slots: Array = [] # manual: two of [good, units]
 
 	func is_idle() -> bool:
 		return phase == ""
@@ -218,6 +223,7 @@ func initialize(game_mode: String = GameDataScript.MODE_CITY, world_seed: int = 
 	winner = -1
 	if is_regions():
 		var trader: Dictionary = data.reg_dict("trader")
+		map.traders = Trader.place(map, clampi(roundi(float(map.district_count()) / 3.0), 2, 4))
 		for g in (trader.get("goods", {}) as Dictionary).keys():
 			market[str(g)] = float(trader.get("start", 1.0))
 
@@ -391,7 +397,7 @@ func add_building(owner: int, type_id: String, anchor: Vector2i, rot: int) -> Bu
 	b.tile = rect.position
 	b.size = rect.size
 	b.rot = rot
-	b.access = map.front_access(rect, rot)
+	b.access = map.any_access(rect, rot) if is_regions() else map.front_access(rect, rot)
 	b.district = maxi(0, map.district_at(anchor))
 	b.last_sale_tick = tick_number
 	b.labor_sources = _labor_sources(rect)
@@ -648,7 +654,20 @@ func trucks_of(pid: int) -> int:
 func free_space(b: BuildingState, good: String) -> int:
 	if not data.accepts_good(b.type_id, good):
 		return 0
-	return data.storage_of(b.type_id) - b.stock_of(good) - int(b.reserved_in.get(good, 0))
+	return capacity(b) - b.stock_of(good) - int(b.reserved_in.get(good, 0))
+
+
+# Units of each good a building holds. «Регионы» storehouses share their town's stock: its size grows
+# only with the level of the town hall.
+func capacity(b: BuildingState) -> int:
+	if is_regions() and bool(data.building_def(b.type_id).get("storage_all", false)):
+		return town_capacity(b.owner)
+	return data.storage_of(b.type_id)
+
+
+func town_capacity(pid: int) -> int:
+	var hall: BuildingState = building(players[pid].hq_id)
+	return data.reg_i("storage_base") + data.reg_i("storage_per_level") * ((hall.level if hall != null else 1) - 1)
 
 
 func push_event(pid: int, kind: String, params: Dictionary) -> void:
@@ -672,8 +691,12 @@ func add_stat(pid: int, category: String, amount: float) -> void:
 
 # Goods for clean money: kind "store" (general store) and "trade" (to the neutral trader) bring it, "buy" (from him) costs it.
 func add_sale(b: BuildingState, kind: String, good: String, price: int) -> void:
-	add_stat(b.owner, {"store": "sales", "trade": "trade", "buy": "imports"}[kind], float(price))
-	sales_log.append([current_second(), b.owner, b.id, kind, good, price])
+	add_sale_of(b.owner, b.id, kind, good, price)
+
+
+func add_sale_of(pid: int, building_id: int, kind: String, good: String, price: int) -> void:
+	add_stat(pid, {"store": "sales", "trade": "trade", "buy": "imports"}[kind], float(price))
+	sales_log.append([current_second(), pid, building_id, kind, good, price])
 
 
 func stat_last_minute(pid: int, category: String) -> float:
