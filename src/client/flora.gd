@@ -1,5 +1,5 @@
 extends RefCounted
-# Procedural low-poly flora for the «Регионы» map, in the Kenney style: pines, round broadleaf trees,
+# Low-poly flora for the «Регионы» map: KayKit Forest models where data/visuals.json maps them, else procedural pines, round broadleaf trees,
 # bushes, flower patches and grass tufts. Meshes are built once and shared by chunked MultiMeshes.
 # Every mesh carries vertex colours; the grass and flowers bend in the wind (shaders/grass.gdshader).
 
@@ -11,8 +11,32 @@ var _grass_mat: ShaderMaterial = null
 
 func mesh(kind: String) -> ArrayMesh:
 	if not _meshes.has(kind):
-		_meshes[kind] = _build(kind)
+		var model: ArrayMesh = _model(kind)
+		_meshes[kind] = model if model != null else _build(kind)
 	return _meshes[kind]
+
+
+# A KayKit model for this kind (data/visuals.json "flora_models"), scaled to its height; null = procedural.
+func _model(kind: String) -> ArrayMesh:
+	var cfg: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/visuals.json"))
+	if not (cfg is Dictionary):
+		return null
+	var spec: Dictionary = ((cfg as Dictionary).get("flora_models", {}) as Dictionary).get(kind, {})
+	var path: String = str(spec.get("model", ""))
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	var src: ArrayMesh = load(path)
+	var aabb: AABB = src.get_aabb()
+	var k: float = float(spec.get("height", 1.0)) / maxf(aabb.size.y, 0.001)
+	var out: ArrayMesh = ArrayMesh.new()
+	for s in range(src.get_surface_count()):
+		var arr: Array = src.surface_get_arrays(s)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in range(verts.size()):
+			verts[i] *= k
+		arr[Mesh.ARRAY_VERTEX] = verts
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return out
 
 
 func grass_material() -> ShaderMaterial:

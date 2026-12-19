@@ -70,7 +70,7 @@ class WorldMap:
 		var k: float = r.size.x / float(map.get("width"))
 		var me: int = int(view.get("local_player_id"))
 		var colors: Array[Color] = [Color(0.85, 0.25, 0.2), Color(0.25, 0.5, 0.9), Color(0.3, 0.75, 0.35), Color(0.9, 0.75, 0.2)]
-		if names and hover_region >= 0:
+		if names and hover_region >= 0 and hover_region < (map.get("district_centers") as Array).size():
 			var c0: Vector2 = _to_screen(r, Vector2((map.get("district_centers") as Array)[hover_region]))
 			draw_circle(c0, 6.0, Color(1, 1, 1, 0.5))
 		for h_var in view.get("halls"):
@@ -1275,11 +1275,14 @@ func _refresh_map_side() -> void:
 	var lines: PackedStringArray = []
 	if founding:
 		lines.append("Кликните по региону — камера перелетит туда, и вы поставите ратушу. Карта каждый раз новая (эта — №%d), а регионы равны: одинаково земли и залежей. Глина, лес и зерно есть везде; чего в регионе нет, то есть у соседа.\n" % int(map.get("world_seed")))
+	# A new, smaller map (match settings, rematch) can leave the hover on a region that no longer exists.
+	var count: int = mini(names.size(), mini(deps.size(), res.size()))
+	var hover: int = _big_map.hover_region if _big_map.hover_region < count else -1
 	var order: Array[int] = []
-	if _big_map.hover_region >= 0:
-		order.append(_big_map.hover_region)
-	for i in range(names.size()):
-		if i != _big_map.hover_region:
+	if hover >= 0:
+		order.append(hover)
+	for i in range(count):
+		if i != hover:
 			order.append(i)
 	for i2 in order:
 		var dn: PackedStringArray = []
@@ -1289,7 +1292,7 @@ func _refresh_map_side() -> void:
 		var rn: PackedStringArray = []
 		for r in res[i2]:
 			rn.append(str(((_data.regions.get("resources", {}) as Dictionary).get(r, {}) as Dictionary).get("name", r)).to_lower())
-		var line: String = ("▶ " if i2 == _big_map.hover_region else "") + str(names[i2])
+		var line: String = ("▶ " if i2 == hover else "") + str(names[i2])
 		var extra: PackedStringArray = []
 		if not dn.is_empty():
 			extra.append(", ".join(dn))

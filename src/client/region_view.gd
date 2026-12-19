@@ -16,9 +16,11 @@ const CityMapScript = preload("res://src/sim/city_map.gd")
 const KitScript = preload("res://src/client/kit.gd")
 const Regions = preload("res://src/sim/regions.gd")
 const UndergroundScript = preload("res://src/client/underground_view.gd")
+const PoliceScript = preload("res://src/client/police_view.gd")
 const WATER_SHADER: Shader = preload("res://src/client/shaders/water.gdshader")
 const GROUND_SHADER: Shader = preload("res://src/client/shaders/ground.gdshader")
 const FloraScript = preload("res://src/client/flora.gd")
+const VehicleMotionScript = preload("res://src/client/vehicle_motion.gd")
 
 const TILE: float = 2.0
 const WATER_Y: float = -0.35
@@ -66,6 +68,7 @@ var _buildings_by_id: Dictionary = {}
 var _building_nodes: Dictionary = {} # id -> Node3D
 var _truck_nodes: Dictionary = {}
 var _truck_targets: Dictionary = {}
+var _truck_motion: Dictionary = {} # truck id -> vehicle_motion.gd (lane, wheels, smooth bends)
 var _roads_root: Node3D = null
 var _rings_root: Node3D = null
 var _rings_key: String = ""
@@ -160,6 +163,7 @@ func _drop_world() -> void:
 	_building_nodes.clear()
 	_truck_nodes.clear()
 	_truck_targets.clear()
+	_truck_motion.clear()
 	_tree_chunks.clear()
 	_tree_hidden.clear()
 	_labels.clear()
@@ -172,6 +176,7 @@ func _drop_world() -> void:
 	_ghost_ring = null
 	_road_preview = null
 	_under = null
+	_police = null
 	_rings_key = ""
 	_road_version = -1
 	_focused = false
@@ -511,7 +516,7 @@ func _rebuild_tree_chunk(c: Vector2i) -> void:
 			var off: Vector3 = Vector3(r2 - 0.5, 0, r3 - 0.5) * TILE * 0.6
 			if map.forest_at(t):
 				if r1 <= chance:
-					var kind: String = "pine" if r2 < 0.38 else ("pine_tall" if r2 < 0.55 else ("broadleaf" if r2 < 0.82 else "broadleaf_round"))
+					var kind: String = "pine" if r2 < 0.5 else ("pine_tall" if r2 < 0.76 else ("broadleaf" if r2 < 0.9 else "broadleaf_round")) # mostly pines, few leafy crowns
 					var tint: Color = Color(lerpf(0.88, 1.08, r3), lerpf(0.9, 1.08, r1), lerpf(0.85, 1.0, r2))
 					if kind.begins_with("broadleaf") and r3 > 0.9: # a few crowns already turning
 						tint = Color(1.7, 1.0, 0.45) if r1 > 0.5 else Color(1.45, 1.2, 0.5)
@@ -532,7 +537,7 @@ func _rebuild_tree_chunk(c: Vector2i) -> void:
 			elif r2 < 0.025:
 				_flora_put(xfs, tints, "bush", centre + off, r1 * 360.0, lerpf(1.0, 1.5, r3), Color(1, 1, 1))
 			elif r3 > 0.988:
-				_flora_put(xfs, tints, "broadleaf_round" if r1 > 0.5 else "pine", centre + off, r2 * 360.0, lerpf(1.0, 1.4, r1), Color(1, 1, 1))
+				_flora_put(xfs, tints, "broadleaf_round" if r1 > 0.8 else "pine", centre + off, r2 * 360.0, lerpf(1.0, 1.4, r1), Color(1, 1, 1))
 	var list: Array = []
 	for k2 in FLORA_KINDS.keys():
 		var arr: Array[Transform3D] = xfs[k2]
@@ -864,6 +869,11 @@ func _apply_snapshot(snap: Dictionary) -> void:
 	_refresh_under()
 	_refresh_trucks(snap.get("trucks", []))
 	_refresh_rings()
+	if _police == null or not is_instance_valid(_police): # patrols, checks, searches and raids you can see
+		_police = PoliceScript.new()
+		add_child(_police)
+		_police.setup(self, map, data, _kit)
+	_police.apply(snap)
 	if not _focused and local_player_id >= 0:
 		var me: Dictionary = my_player()
 		var hq: Dictionary = _buildings_by_id.get(int(me.get("hq_id", -1)), {})
@@ -924,6 +934,7 @@ func _clear_match() -> void:
 	_building_nodes.clear()
 	_truck_nodes.clear()
 	_truck_targets.clear()
+	_truck_motion.clear()
 	_buildings_by_id.clear()
 	_buildings_by_tile.clear()
 	halls.clear()
@@ -1074,17 +1085,24 @@ func _refresh_trucks(list: Array) -> void:
 			var mat: StandardMaterial3D = StandardMaterial3D.new()
 			mat.albedo_color = PLAYER_COLORS[int(t["owner"]) % PLAYER_COLORS.size()]
 			crate.material_override = mat
-			crate.position = Vector3(0, float(node.get_meta("height", 0.5)) + 0.1, -0.22)
+			crate.position = Vector3(0, float(node.get_meta("height", 0.5)) * 0.62, -0.12) # on the flatbed: whose load it is
 			node.add_child(crate)
 			add_child(node)
 			node.position = target
 			_truck_nodes[id] = node
+			var cfg_t: Dictionary = _kit.visuals.get("truck", {})
+			var motion: RefCounted = VehicleMotionScript.new(node, float(cfg_t.get("lane_offset", 0.38)) * TILE * 0.6)
+			motion.call("place", target)
+			_truck_motion[id] = motion
+		else:
+			(_truck_motion[id] as RefCounted).call("push", target)
 		_truck_targets[id] = target
 	for id_var in _truck_nodes.keys():
 		if not seen.has(id_var):
 			(_truck_nodes[id_var] as Node3D).queue_free()
 			_truck_nodes.erase(id_var)
 			_truck_targets.erase(id_var)
+			_truck_motion.erase(id_var)
 
 
 func _rebuild_roads() -> void:
@@ -1233,14 +1251,9 @@ func _process(delta: float) -> void:
 			_update_hover(get_viewport().get_mouse_position())
 		elif hovered_tile.x >= 0:
 			_clear_hover()
-	var k: float = clampf(delta * 12.0, 0.0, 1.0)
-	for id_var in _truck_nodes.keys():
-		var node: Node3D = _truck_nodes[id_var]
-		var target: Vector3 = _truck_targets.get(id_var, node.position)
-		var move: Vector3 = target - node.position
-		if move.length_squared() > 0.0004:
-			node.rotation.y = lerp_angle(node.rotation.y, atan2(move.x, move.z), k)
-		node.position = node.position.lerp(target, k)
+	var truck_speed: float = float(_kit.visuals.get("truck", {}).get("speed_tiles_per_sec", 2.5)) * TILE
+	for motion in _truck_motion.values(): # even speed along the road, right lane, wheels and body
+		(motion as RefCounted).call("update", delta, truck_speed)
 	var zoom: float = float(_camera_rig.get("_current_zoom")) if _camera_rig != null else 100.0
 	for l in _labels:
 		l.visible = zoom > 140.0
@@ -1747,6 +1760,7 @@ var route_good: String = ""
 var route_target: int = 20
 var dig_preview_cost: int = 0
 var _under: UndergroundScript = null
+var _police: PoliceScript = null
 var _under_by_tile: Dictionary = {} # Vector2i -> own underground room entry
 var _dig_start: Vector2i = Vector2i(-1, -1)
 var _under_env: Environment = null

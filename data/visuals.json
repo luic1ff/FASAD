@@ -1,7 +1,7 @@
 {
   "_comment": "Client-only art config. Period models are original merged mesh scenes in assets/period, reproducible with tools/build_period_art.gd. Front +Z, ground y=0. Kenney roads and vegetation retained.",
-  "tile": 2.0,
-  "kit_scale": 2.0,
+  "tile": 2,
+  "kit_scale": 2,
   "front_yaw": 180,
   "no_window_kits": [
     "roads",
@@ -64,37 +64,37 @@
     0.22
   ],
   "street_light": {
-    "model": "res://assets/period/lamp.tscn",
+    "model": "res://assets/period/v2/lamp.tscn",
     "height": 1.25,
     "light_every": 2,
     "light_height": 1.15
   },
-  "decor_scale": 2.0,
+  "decor_scale": 2,
   "decor_by_district": {
     "residential": {
       "chance": 0.35,
       "models": [
-        "suburban/tree-large",
-        "suburban/tree-small",
-        "suburban/planter",
-        "suburban/tree-large"
+        "res://assets/kaykit_forest/tree_large.tscn",
+        "res://assets/kaykit_forest/tree_small.tscn",
+        "res://assets/period/v2/planter.tscn",
+        "res://assets/kaykit_forest/tree_large.tscn"
       ]
     },
     "center": {
       "chance": 0.25,
       "models": [
-        "suburban/tree-large",
+        "res://assets/kaykit_forest/tree_large.tscn",
         "commercial/detail-parasol-a",
         "commercial/detail-parasol-b",
-        "suburban/planter"
+        "res://assets/period/v2/planter.tscn"
       ]
     },
     "slums": {
       "chance": 0.45,
       "models": [
-        "res://assets/period/barrels.tscn",
+        "res://assets/period/v2/barrels.tscn",
         "res://assets/period/barrier.tscn",
-        "res://assets/period/barrels.tscn",
+        "res://assets/period/v2/barrels.tscn",
         "res://assets/period/barrier.tscn"
       ]
     },
@@ -102,44 +102,44 @@
       "chance": 0.4,
       "models": [
         "industrial/detail-tank",
-        "res://assets/period/crates.tscn",
+        "res://assets/period/v2/crates.tscn",
         "industrial/chimney-small",
-        "res://assets/period/barrels.tscn",
-        "res://assets/period/crates.tscn"
+        "res://assets/period/v2/barrels.tscn",
+        "res://assets/period/v2/crates.tscn"
       ]
     },
     "port": {
       "chance": 0.45,
       "models": [
-        "res://assets/period/crates.tscn",
-        "res://assets/period/crates.tscn",
-        "res://assets/period/crates.tscn",
-        "res://assets/period/barrels.tscn"
+        "res://assets/period/v2/crates.tscn",
+        "res://assets/period/v2/crates.tscn",
+        "res://assets/period/v2/crates.tscn",
+        "res://assets/period/v2/barrels.tscn"
       ]
     },
     "farmland": {
       "chance": 0.45,
       "models": [
-        "suburban/tree-large",
-        "suburban/tree-small",
-        "suburban/tree-large"
+        "res://assets/kaykit_forest/tree_large.tscn",
+        "res://assets/kaykit_forest/tree_small.tscn",
+        "res://assets/kaykit_forest/tree_large.tscn"
       ]
     },
     "cityhall": {
       "chance": 0.3,
       "models": [
-        "suburban/tree-large",
-        "suburban/planter"
+        "res://assets/kaykit_forest/tree_large.tscn",
+        "res://assets/period/v2/planter.tscn"
       ]
     }
   },
   "yard_decor": {
     "chance": 0.6,
     "models": [
-      "suburban/tree-large",
-      "suburban/tree-small",
-      "suburban/tree-large",
-      "suburban/planter"
+      "res://assets/kaykit_forest/tree_large.tscn",
+      "res://assets/kaykit_forest/tree_small.tscn",
+      "res://assets/kaykit_forest/tree_large.tscn",
+      "res://assets/period/v2/planter.tscn"
     ]
   },
   "_city_houses": "Houses on free lots by district type. 'tiers' swaps the set when residents grow (0 = Рабочие, 1 = Служащие, 2 = Богачи): the city visibly gets richer towards the centre.",
@@ -285,7 +285,7 @@
       }
     },
     "farmland": {
-      "chance": 0.0,
+      "chance": 0,
       "models": [
         "res://assets/period/rowhouse_0.tscn"
       ]
@@ -339,7 +339,7 @@
   },
   "district_border": {
     "color": [
-      1.0,
+      1,
       0.96,
       0.85,
       0.32
@@ -351,54 +351,55 @@
     "basement_color": [
       0.72,
       0.38,
-      1.0
+      1
     ],
     "heat_color": [
-      1.0,
+      1,
       0.22,
       0.12
     ],
     "heat_alpha": 0.3,
-    "police_model": "res://assets/period/police.tscn",
+    "police_model": "res://assets/period/v2/police.tscn",
     "police_length": 1.05
   },
   "truck": {
-    "model": "res://assets/period/truck.tscn",
-    "length": 1.0,
+    "model": "res://assets/period/v2/truck.tscn",
+    "length": 1,
     "lane_offset": 0.38,
     "headlight_energy": 2.5,
-    "headlight_range": 5.0
+    "headlight_range": 5,
+    "speed_tiles_per_sec": 2.5
   },
   "traffic": {
     "count": 40,
     "speed_tiles_per_sec": 1.6,
     "models": [
       {
-        "model": "res://assets/period/sedan.tscn",
+        "model": "res://assets/period/v2/sedan.tscn",
         "length": 0.95
       },
       {
-        "model": "res://assets/period/taxi.tscn",
-        "length": 1.0
+        "model": "res://assets/period/v2/taxi.tscn",
+        "length": 1
       },
       {
-        "model": "res://assets/period/delivery.tscn",
-        "length": 1.0
+        "model": "res://assets/period/v2/delivery.tscn",
+        "length": 1
       },
       {
-        "model": "res://assets/period/sedan.tscn",
-        "length": 1.0
+        "model": "res://assets/period/v2/sedan.tscn",
+        "length": 1
       },
       {
-        "model": "res://assets/period/sedan.tscn",
+        "model": "res://assets/period/v2/sedan.tscn",
         "length": 0.95
       },
       {
-        "model": "res://assets/period/police.tscn",
+        "model": "res://assets/period/v2/police.tscn",
         "length": 1.05
       },
       {
-        "model": "res://assets/period/delivery.tscn",
+        "model": "res://assets/period/v2/delivery.tscn",
         "length": 1.15
       }
     ]
@@ -406,19 +407,19 @@
   "night": {
     "enabled": true,
     "window_color": [
-      1.0,
+      1,
       0.72,
       0.42
     ],
-    "window_energy": 3.0,
+    "window_energy": 3,
     "window_on_chance": 0.55,
     "lamp_color": [
-      1.0,
+      1,
       0.76,
       0.48
     ],
-    "lamp_energy": 3.0,
-    "lamp_range": 5.0
+    "lamp_energy": 3,
+    "lamp_range": 5
   },
   "_atmosphere": "Day/night look by hour (keyframes, smoothly blended): sky, ambient, sun or moon, fog = colour of fog and mist, far_fog = how much the horizon fades (the city under the camera always stays clear), haze = thin volumetric air that makes lamp halos, mist = patchy ground mist multiplier, night = 0..1 windows, lamps, headlights.",
   "atmosphere": {
@@ -466,7 +467,7 @@
         "far_fog": 0.95,
         "haze": 0.012,
         "mist": 0.6,
-        "night": 1.0
+        "night": 1
       },
       {
         "hour": 4.5,
@@ -493,10 +494,10 @@
           0.1,
           0.15
         ],
-        "far_fog": 1.0,
+        "far_fog": 1,
         "haze": 0.014,
-        "mist": 1.0,
-        "night": 1.0
+        "mist": 1,
+        "night": 1
       },
       {
         "hour": 6.5,
@@ -512,7 +513,7 @@
         ],
         "ambient_energy": 0.75,
         "sun": [
-          1.0,
+          1,
           0.74,
           0.55
         ],
@@ -523,7 +524,7 @@
           0.64,
           0.66
         ],
-        "far_fog": 1.0,
+        "far_fog": 1,
         "haze": 0.006,
         "mist": 1.6,
         "night": 0.3
@@ -542,7 +543,7 @@
         ],
         "ambient_energy": 0.8,
         "sun": [
-          1.0,
+          1,
           0.9,
           0.78
         ],
@@ -556,7 +557,7 @@
         "far_fog": 0.8,
         "haze": 0.002,
         "mist": 0.8,
-        "night": 0.0
+        "night": 0
       },
       {
         "hour": 12,
@@ -572,7 +573,7 @@
         ],
         "ambient_energy": 0.85,
         "sun": [
-          1.0,
+          1,
           0.97,
           0.92
         ],
@@ -584,9 +585,9 @@
           0.82
         ],
         "far_fog": 0.6,
-        "haze": 0.0,
+        "haze": 0,
         "mist": 0.15,
-        "night": 0.0
+        "night": 0
       },
       {
         "hour": 16.5,
@@ -602,7 +603,7 @@
         ],
         "ambient_energy": 0.8,
         "sun": [
-          1.0,
+          1,
           0.9,
           0.78
         ],
@@ -616,7 +617,7 @@
         "far_fog": 0.65,
         "haze": 0.001,
         "mist": 0.25,
-        "night": 0.0
+        "night": 0
       },
       {
         "hour": 19,
@@ -632,7 +633,7 @@
         ],
         "ambient_energy": 0.7,
         "sun": [
-          1.0,
+          1,
           0.52,
           0.3
         ],
@@ -676,12 +677,16 @@
         "far_fog": 0.95,
         "haze": 0.012,
         "mist": 0.6,
-        "night": 1.0
+        "night": 1
       }
     ]
   },
   "water": {
-    "color": [0.04, 0.26, 0.32],
+    "color": [
+      0.04,
+      0.26,
+      0.32
+    ],
     "size": 1400
   },
   "quay": {
@@ -744,10 +749,104 @@
     ]
   },
   "buildings": {
-    "pig_farm": {"field":{"color":[0.45,0.36,0.26],"crop":[0.9,0.65,0.6],"rows":4,"height":0.1},"tiles":[2,2],"props":[{"model":"res://assets/period/barn.tscn","pos":[-1.2,1.2],"scale":1.1},{"model":"suburban/fence-2x3","pos":[0.6,-0.2],"scale":1.6}]},
-    "saloon": {"model":"res://assets/period/diner.tscn","tiles":[2,1],"fill":0.85,"offset":[0,0.15],"props":[]},
-    "general_store": {"model":"res://assets/period/grocery.tscn","tiles":[1,1],"fill":0.88,"props":[]},
-    "trade_post": {"model":"res://assets/period/warehouse.tscn","tiles":[2,2],"offset":[0,-0.2],"props":[{"model":"res://assets/period/crates.tscn","pos":[-1.4,1.55],"scale":0.5},{"model":"res://assets/period/crates.tscn","pos":[-1,1.6],"scale":0.4,"rot":30},{"model":"res://assets/period/crates.tscn","pos":[1.2,1.5],"rot":90}]},
+    "pig_farm": {
+      "field": {
+        "color": [
+          0.45,
+          0.36,
+          0.26
+        ],
+        "crop": [
+          0.9,
+          0.65,
+          0.6
+        ],
+        "rows": 4,
+        "height": 0.1
+      },
+      "tiles": [
+        2,
+        2
+      ],
+      "props": [
+        {
+          "model": "res://assets/period/v2/barn.tscn",
+          "pos": [
+            -1.2,
+            1.2
+          ],
+          "scale": 1.1
+        },
+        {
+          "model": "res://assets/period/v2/fence.tscn",
+          "pos": [
+            0.6,
+            -0.2
+          ],
+          "scale": 1.6
+        }
+      ]
+    },
+    "saloon": {
+      "model": "res://assets/period/v2/saloon.tscn",
+      "tiles": [
+        2,
+        1
+      ],
+      "fill": 0.85,
+      "offset": [
+        0,
+        0.15
+      ],
+      "props": []
+    },
+    "general_store": {
+      "model": "res://assets/period/v2/general_store.tscn",
+      "tiles": [
+        1,
+        1
+      ],
+      "fill": 0.88,
+      "props": []
+    },
+    "trade_post": {
+      "model": "res://assets/period/v2/warehouse.tscn",
+      "tiles": [
+        2,
+        2
+      ],
+      "offset": [
+        0,
+        -0.2
+      ],
+      "props": [
+        {
+          "model": "res://assets/period/v2/crates.tscn",
+          "pos": [
+            -1.4,
+            1.55
+          ],
+          "scale": 0.5
+        },
+        {
+          "model": "res://assets/period/v2/crates.tscn",
+          "pos": [
+            -1,
+            1.6
+          ],
+          "scale": 0.4,
+          "rot": 30
+        },
+        {
+          "model": "res://assets/period/v2/crates.tscn",
+          "pos": [
+            1.2,
+            1.5
+          ],
+          "rot": 90
+        }
+      ]
+    },
     "hq": {
       "model": "res://assets/period/hq.tscn",
       "tiles": [
@@ -757,18 +856,18 @@
       "props": []
     },
     "warehouse": {
-      "model": "res://assets/period/warehouse.tscn",
+      "model": "res://assets/period/v2/warehouse.tscn",
       "tiles": [
         2,
         2
       ],
       "offset": [
-        0.0,
+        0,
         -0.2
       ],
       "props": [
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             -1.4,
             1.55
@@ -776,16 +875,16 @@
           "scale": 0.5
         },
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
-            -1.0,
+            -1,
             1.6
           ],
           "scale": 0.4,
           "rot": 30
         },
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             1.2,
             1.5
@@ -815,7 +914,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/barn.tscn",
           "pos": [
             -1.25,
             1.2
@@ -823,7 +922,7 @@
           "scale": 1.3
         },
         {
-          "model": "res://assets/period/tractor.tscn",
+          "model": "res://assets/period/v2/tractor.tscn",
           "pos": [
             0.9,
             1.45
@@ -832,7 +931,7 @@
           "rot": 90
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             1.7,
             -1.7
@@ -841,14 +940,14 @@
       ]
     },
     "cannery": {
-      "model": "res://assets/period/cannery.tscn",
+      "model": "res://assets/period/v2/factory.tscn",
       "tiles": [
         2,
         1
       ],
       "props": [
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             1.6,
             -0.75
@@ -887,7 +986,7 @@
       ],
       "props": [
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             -1.35,
             -1.35
@@ -895,15 +994,15 @@
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
-            0.0,
+            0,
             -1.35
           ],
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             1.35,
             -1.35
@@ -911,31 +1010,31 @@
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             -1.35,
-            0.0
+            0
           ],
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
-            0.0,
-            0.0
+            0,
+            0
           ],
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             1.35,
-            0.0
+            0
           ],
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             -1.35,
             1.35
@@ -943,15 +1042,15 @@
           "scale": 2.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
-            0.0,
+            0,
             1.35
           ],
           "scale": 2.6
         },
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             1.35,
             1.35
@@ -961,7 +1060,7 @@
       ]
     },
     "bottling": {
-      "model": "res://assets/period/bottling.tscn",
+      "model": "res://assets/period/v2/factory.tscn",
       "tiles": [
         2,
         1
@@ -988,7 +1087,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/barn.tscn",
           "pos": [
             -1.2,
             1.25
@@ -996,9 +1095,9 @@
           "scale": 1.1
         },
         {
-          "model": "res://assets/period/tractor.tscn",
+          "model": "res://assets/period/v2/tractor.tscn",
           "pos": [
-            1.0,
+            1,
             1.5
           ],
           "scale": 0.28,
@@ -1007,21 +1106,12 @@
       ]
     },
     "cigar_factory": {
-      "model": "res://assets/period/cigar_factory.tscn",
+      "model": "res://assets/period/v2/factory.tscn",
       "tiles": [
         2,
         1
       ],
-      "props": [
-        {
-          "model": "industrial/chimney-medium",
-          "pos": [
-            1.5,
-            0.4
-          ],
-          "scale": 0.8
-        }
-      ]
+      "props": []
     },
     "tobacconist": {
       "model": "res://assets/period/tobacconist.tscn",
@@ -1040,13 +1130,13 @@
       ],
       "fill": 0.8,
       "offset": [
-        0.0,
+        0,
         0.15
       ],
       "props": []
     },
     "town_hall": {
-      "model": "res://assets/period/hq.tscn",
+      "model": "res://assets/period/v2/town_hall.tscn",
       "tiles": [
         2,
         2
@@ -1054,23 +1144,23 @@
       "fill": 0.95,
       "props": [
         {
-          "model": "res://assets/period/lamp.tscn",
+          "model": "res://assets/period/v2/lamp.tscn",
           "pos": [
             -1.6,
             -1.6
           ],
-          "scale": 1.0
+          "scale": 1
         },
         {
-          "model": "res://assets/period/lamp.tscn",
+          "model": "res://assets/period/v2/lamp.tscn",
           "pos": [
             1.6,
             -1.6
           ],
-          "scale": 1.0
+          "scale": 1
         },
         {
-          "model": "suburban/planter",
+          "model": "res://assets/period/v2/planter.tscn",
           "pos": [
             0,
             -1.7
@@ -1079,7 +1169,7 @@
       ]
     },
     "mini_hall": {
-      "model": "res://assets/period/hq.tscn",
+      "model": "res://assets/period/v2/mini_hall.tscn",
       "tiles": [
         2,
         1
@@ -1088,74 +1178,31 @@
       "props": []
     },
     "market": {
-      "field": {
-        "color": [
-          0.5,
-          0.42,
-          0.3
-        ],
-        "crop": [
-          0.62,
-          0.5,
-          0.34
-        ],
-        "rows": 2,
-        "height": 0.03
-      },
       "tiles": [
         2,
         1
       ],
-      "props": [
-        {
-          "model": "commercial/detail-parasol-a",
-          "pos": [
-            -1.1,
-            0.0
-          ]
-        },
-        {
-          "model": "commercial/detail-parasol-b",
-          "pos": [
-            0.2,
-            0.1
-          ]
-        },
-        {
-          "model": "res://assets/period/crates.tscn",
-          "pos": [
-            1.3,
-            0.2
-          ],
-          "scale": 0.45
-        },
-        {
-          "model": "res://assets/period/barrels.tscn",
-          "pos": [
-            1.4,
-            -0.5
-          ],
-          "scale": 0.4
-        }
-      ]
+      "props": [],
+      "model": "res://assets/period/v2/market.tscn",
+      "fill": 0.92
     },
     "church": {
-      "model": "res://assets/period/tower_1.tscn",
+      "model": "res://assets/period/v2/church.tscn",
       "tiles": [
         2,
         2
       ],
-      "fill": 0.7,
+      "fill": 0.8,
       "props": [
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             1.5,
             1.5
           ]
         },
         {
-          "model": "suburban/tree-small",
+          "model": "res://assets/kaykit_forest/tree_small.tscn",
           "pos": [
             -1.5,
             1.4
@@ -1164,15 +1211,15 @@
       ]
     },
     "school": {
-      "model": "res://assets/period/tenement_1.tscn",
+      "model": "res://assets/period/v2/school.tscn",
       "tiles": [
         2,
         2
       ],
-      "fill": 0.9,
+      "fill": 0.85,
       "props": [
         {
-          "model": "suburban/fence-2x2",
+          "model": "res://assets/period/v2/fence.tscn",
           "pos": [
             0,
             1.2
@@ -1181,12 +1228,12 @@
       ]
     },
     "theatre": {
-      "model": "res://assets/period/tower_2.tscn",
+      "model": "res://assets/period/v2/theatre.tscn",
       "tiles": [
         2,
         2
       ],
-      "fill": 0.92,
+      "fill": 0.9,
       "props": []
     },
     "lumber_camp": {
@@ -1210,23 +1257,23 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/sawmill.tscn",
           "pos": [
-            -1.0,
-            0.0
+            -1,
+            0
           ],
           "scale": 0.9
         },
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
-            1.0,
+            1,
             0.3
           ],
           "scale": 0.5
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             1.5,
             -0.5
@@ -1255,7 +1302,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barrels.tscn",
+          "model": "res://assets/period/v2/barrels.tscn",
           "pos": [
             1.3,
             1.3
@@ -1263,9 +1310,9 @@
           "scale": 0.5
         },
         {
-          "model": "res://assets/period/tractor.tscn",
+          "model": "res://assets/period/v2/tractor.tscn",
           "pos": [
-            -1.0,
+            -1,
             1.2
           ],
           "scale": 0.28,
@@ -1274,22 +1321,13 @@
       ]
     },
     "brickworks": {
-      "model": "res://assets/period/factory_0.tscn",
+      "model": "res://assets/period/v2/brickworks.tscn",
       "tiles": [
         2,
         1
       ],
       "fill": 0.9,
-      "props": [
-        {
-          "model": "industrial/chimney-small",
-          "pos": [
-            1.5,
-            0.3
-          ],
-          "scale": 0.8
-        }
-      ]
+      "props": []
     },
     "wheat_farm": {
       "field": {
@@ -1312,7 +1350,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/barn.tscn",
           "pos": [
             -1.25,
             1.2
@@ -1322,22 +1360,13 @@
       ]
     },
     "bakery": {
-      "model": "res://assets/period/grocery.tscn",
+      "model": "res://assets/period/v2/bakery.tscn",
       "tiles": [
         2,
         1
       ],
       "fill": 0.85,
-      "props": [
-        {
-          "model": "industrial/chimney-small",
-          "pos": [
-            1.3,
-            0.2
-          ],
-          "scale": 0.5
-        }
-      ]
+      "props": []
     },
     "sheep_farm": {
       "field": {
@@ -1360,7 +1389,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/barn.tscn",
           "pos": [
             -1.2,
             1.2
@@ -1368,7 +1397,7 @@
           "scale": 1.1
         },
         {
-          "model": "suburban/fence-2x3",
+          "model": "res://assets/period/v2/fence.tscn",
           "pos": [
             0.6,
             -0.2
@@ -1378,7 +1407,7 @@
       ]
     },
     "tailor": {
-      "model": "res://assets/period/factory_1.tscn",
+      "model": "res://assets/period/v2/factory.tscn",
       "tiles": [
         2,
         1
@@ -1407,7 +1436,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/barn.tscn",
           "pos": [
             -1.25,
             1.2
@@ -1415,7 +1444,7 @@
           "scale": 1.3
         },
         {
-          "model": "res://assets/period/tractor.tscn",
+          "model": "res://assets/period/v2/tractor.tscn",
           "pos": [
             0.9,
             1.45
@@ -1446,20 +1475,12 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/factory_2.tscn",
+          "model": "res://assets/period/v2/mine.tscn",
           "pos": [
             -0.5,
             -0.4
           ],
-          "scale": 1.0
-        },
-        {
-          "model": "industrial/chimney-medium",
-          "pos": [
-            1.3,
-            1.2
-          ],
-          "scale": 0.7
+          "scale": 1
         }
       ]
     },
@@ -1484,40 +1505,23 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/factory_2.tscn",
+          "model": "res://assets/period/v2/mine.tscn",
           "pos": [
             -0.5,
             -0.4
           ],
-          "scale": 1.0
-        },
-        {
-          "model": "industrial/detail-tank",
-          "pos": [
-            1.3,
-            1.2
-          ],
-          "scale": 0.7
+          "scale": 1
         }
       ]
     },
     "steel_mill": {
-      "model": "res://assets/period/factory_3.tscn",
+      "model": "res://assets/period/v2/steel_mill.tscn",
       "tiles": [
         2,
         1
       ],
       "fill": 0.92,
-      "props": [
-        {
-          "model": "industrial/chimney-large",
-          "pos": [
-            1.6,
-            0.3
-          ],
-          "scale": 0.7
-        }
-      ]
+      "props": []
     },
     "quarry": {
       "field": {
@@ -1540,7 +1544,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             1.3,
             1.3
@@ -1548,9 +1552,9 @@
           "scale": 0.5
         },
         {
-          "model": "res://assets/period/tractor.tscn",
+          "model": "res://assets/period/v2/tractor.tscn",
           "pos": [
-            -1.0,
+            -1,
             1.2
           ],
           "scale": 0.28,
@@ -1559,22 +1563,13 @@
       ]
     },
     "cement_works": {
-      "model": "industrial/building-c",
+      "model": "res://assets/period/v2/cement_works.tscn",
       "tiles": [
         2,
         1
       ],
       "fill": 0.9,
-      "props": [
-        {
-          "model": "industrial/detail-tank",
-          "pos": [
-            1.5,
-            0.3
-          ],
-          "scale": 0.6
-        }
-      ]
+      "props": []
     },
     "sand_pit": {
       "field": {
@@ -1597,7 +1592,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barrels.tscn",
+          "model": "res://assets/period/v2/barrels.tscn",
           "pos": [
             1.3,
             1.3
@@ -1607,25 +1602,16 @@
       ]
     },
     "glassworks": {
-      "model": "industrial/building-d",
+      "model": "res://assets/period/v2/glassworks.tscn",
       "tiles": [
         2,
         1
       ],
       "fill": 0.9,
-      "props": [
-        {
-          "model": "industrial/chimney-medium",
-          "pos": [
-            1.5,
-            0.3
-          ],
-          "scale": 0.6
-        }
-      ]
+      "props": []
     },
     "house": {
-      "model": "suburban/building-type-a",
+      "model": "res://assets/period/v2/house_0.tscn",
       "tiles": [
         1,
         1
@@ -1653,7 +1639,7 @@
       ],
       "props": [
         {
-          "model": "res://assets/period/barn.tscn",
+          "model": "res://assets/period/v2/sawmill.tscn",
           "pos": [
             -0.3,
             0.3
@@ -1661,7 +1647,7 @@
           "scale": 0.6
         },
         {
-          "model": "suburban/tree-large",
+          "model": "res://assets/kaykit_forest/tree_large.tscn",
           "pos": [
             0.6,
             -0.6
@@ -1669,7 +1655,7 @@
           "scale": 1.6
         },
         {
-          "model": "res://assets/period/crates.tscn",
+          "model": "res://assets/period/v2/crates.tscn",
           "pos": [
             0.55,
             0.5
@@ -1682,7 +1668,7 @@
   "_region_houses": "«Регионы»: the look of a player's house by its residents' tier (0 = Селяне ... 3 = Богачи).",
   "region_houses": [
     {
-      "model": "suburban/building-type-a",
+      "model": "res://assets/period/v2/house_0.tscn",
       "tiles": [
         1,
         1
@@ -1690,7 +1676,7 @@
       "fill": 0.92
     },
     {
-      "model": "res://assets/period/rowhouse_0.tscn",
+      "model": "res://assets/period/v2/house_1.tscn",
       "tiles": [
         1,
         1
@@ -1698,7 +1684,7 @@
       "fill": 0.92
     },
     {
-      "model": "res://assets/period/tenement_0.tscn",
+      "model": "res://assets/period/v2/house_2.tscn",
       "tiles": [
         1,
         1
@@ -1706,7 +1692,7 @@
       "fill": 0.92
     },
     {
-      "model": "res://assets/period/tower_0.tscn",
+      "model": "res://assets/period/v2/house_3.tscn",
       "tiles": [
         1,
         1
@@ -1733,8 +1719,8 @@
       0.2
     ],
     "tree_models": [
-      "suburban/tree-large",
-      "suburban/tree-small"
+      "res://assets/kaykit_forest/tree_large.tscn",
+      "res://assets/kaykit_forest/tree_small.tscn"
     ],
     "tree_chance": 0.85,
     "tree_scale": [
@@ -1742,7 +1728,7 @@
       2.6
     ],
     "ring_inner": [
-      1.0,
+      1,
       0.85,
       0.45,
       0.85
@@ -1753,7 +1739,34 @@
       0.75,
       0.45
     ],
-    "max_zoom": 700.0,
-    "camera_far": 2600.0
+    "max_zoom": 700,
+    "camera_far": 2600
+  },
+  "_flora_models": "«Регионы» flora: KayKit Forest (CC0) meshes baked by tools/import_kaykit_flora.gd; height = metres the mesh is scaled to (instance scale on top). A kind without an entry keeps the procedural mesh of src/client/flora.gd.",
+  "flora_models": {
+    "pine": {
+      "model": "res://assets/kaykit_forest/Tree_4_A_Color1.res",
+      "height": 2.7
+    },
+    "pine_tall": {
+      "model": "res://assets/kaykit_forest/Tree_4_B_Color1.res",
+      "height": 3.4
+    },
+    "broadleaf": {
+      "model": "res://assets/kaykit_forest/Tree_2_A_Color1.res",
+      "height": 1.7
+    },
+    "broadleaf_round": {
+      "model": "res://assets/kaykit_forest/Tree_2_B_Color1.res",
+      "height": 1.9
+    },
+    "bush": {
+      "model": "res://assets/kaykit_forest/Bush_2_A_Color1.res",
+      "height": 0.55
+    },
+    "grass": {
+      "model": "res://assets/kaykit_forest/Grass_1_C_Color1.res",
+      "height": 0.36
+    }
   }
 }

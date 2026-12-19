@@ -229,6 +229,27 @@ func _demo_mafia(net: Node, ws: Object, home: Vector2i) -> void:
 	((d.get("heat_src") as Array)[0] as Dictionary)["still"] = 14.0
 	((d.get("heat_src") as Array)[0] as Dictionary)["sales"] = 6.0
 	get_node("RegionHUD").set("_cases_open", true)
+	# "--police=check|search|raid": screenshots of the visible police (police_view.gd).
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--police="):
+			var stage: int = {"check": 2, "search": 3, "raid": 3}.get(arg.trim_prefix("--police="), 2)
+			heat[0] = 75.0 if stage == 3 else 55.0
+			d.set("heat", heat)
+			var st: PackedInt32Array = d.get("case_stage")
+			var tm: PackedInt32Array = d.get("case_timer")
+			var tg: PackedInt32Array = d.get("case_target")
+			st[0] = stage
+			tm[0] = 6 if arg.ends_with("raid") else 55
+			tg[0] = int(saloon.get("id"))
+			d.set("case_stage", st)
+			d.set("case_timer", tm)
+			d.set("case_target", tg)
+			var rv: Node = get_node_or_null("RegionView")
+			if rv != null:
+				rv.call("focus_tile", t0 + Vector2i(1, 0))
+				get_node("CameraRig").set("_target_zoom", 34.0)
+				get_node("CameraRig").set("_current_zoom", 34.0)
+				net.call("request_set_speed", 1)
 
 
 func _frames(n: int) -> void: # the server steps at the tick rate: give each intent time to land

@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/kaykit_forest/Tree_4_A_Color1.res" id="1_itt4i"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3yug6"]
+vertex_color_use_as_albedo = true
+roughness = 0.9
+
+[node name="tree_small" type="Node3D" unique_id=1001939782]
+
+[node name="tree" type="MeshInstance3D" parent="." unique_id=1995039326]
+transform = Transform3D(0.113757126, 0, 0, 0, 0.113757126, 0, 0, 0, 0.113757126, 0, 0, 0)
+material_override = SubResource("StandardMaterial3D_3yug6")
+mesh = ExtResource("1_itt4i")
